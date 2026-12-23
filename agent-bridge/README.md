@@ -114,7 +114,7 @@ Variables opcionales (env; defaults ya apuntan a las rutas de esta máquina):
 | `notify.mjs` | WhatsApp vía `hermes send` |
 | `hooks/stop-hook.mjs` | watchdog (hook `Stop`): reporta si el agente no lo hizo |
 | `hooks/session-hook.mjs` | re-inyecta contexto si abrís la sesión en el desktop |
-| `register-hooks.mjs` | registra los hooks globales (backup previo; `--remove` para quitarlos) |
+| `register-hooks.mjs` | registra los hooks globales (idempotente; backup previo; `--remove` para quitarlos). Pruebas: `npm run agent-bridge:test` |
 
 ## Chat web con el agente (`zchat-server.mjs` + `zchat-ui/`)
 
@@ -213,6 +213,8 @@ Otras variables: `ZCHAT_POLL_MS` (200) · `ZCHAT_TURN_TIMEOUT_MS` (900000) ·
 - `--max-turns` y `--settings` aparecen en el help pero **no están implementados** (arg unknown).
 - **Modelo por corrida**: escribir `model` en `~/.zcode/cli/config.json` con id `<providerKey>/<modelo>` SÍ cambia el modelo de la corrida (probado GLM-5.3). La config de **proyecto** (`zcode.json`/`.zcode/config.json`) NO sirve (no hereda providers → "missing baseURL"). El swap es temporal con backup/restauración (incluso ante crash: al arrancar se restaura desde `.model-backup.json`).
 - **Hooks**: el config de ZCode se parsea con schema ESTRICTO — una clave custom en la entrada de hooks invalida TODO el archivo ("Model config is missing"). Formato válido: `hooks: { enabled, events: { Stop: [...], SessionStart: [...] } }` sin claves extra (ver `register-hooks.mjs`).
+- **Hooks duplicados (arreglado el 2026-12-23)**: `register-hooks.mjs` detectaba sus entradas con `JSON.stringify(group).includes(BRIDGE_DIR)`. `JSON.stringify` escapa las barras (`\` pasa a `\\`) y en Windows la ruta nunca coincidía, así que "limpiar" no quitaba nada y cada corrida sumaba una copia (llegaron a 3 en ZCode y 2 en Claude). Ahora compara el `command` ya parseado, sin distinguir mayúsculas en Windows. Pruebas: `npm run agent-bridge:test` (64 casos, corren el script real contra un HOME temporal). PRD: `docs/prds/cristian/agente/2026-12-23-hooks-duplicados.md`.
+- **Registrar activa los hooks** (`enabled: true` al final del spread) y, si no existe el config de ZCode, el instalador lo omite con un aviso y sigue con las cuentas de Claude.
 - Suscripción reactiva con `ConvexClient.onUpdate` (convex 1.42; no existe `.subscribe` en el wrapper).
 - `hermes send --to whatsapp:Criss` entrega sin gateway corriendo ni LLM.
 - CLI y desktop comparten `~/.zcode/cli/db/db.sqlite`: una corrida despachada se puede abrir después en el desktop.
