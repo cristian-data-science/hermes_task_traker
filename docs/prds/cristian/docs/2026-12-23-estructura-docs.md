@@ -6,7 +6,7 @@
 | Dueño | Cristian |
 | Módulo | docs (transversal: documentación y reglas del repo) |
 | Estado | hecho (verificado con 182 chequeos; en PR, pendiente de revisión y merge) |
-| Rama / PR | docs/cristian/estructura-docs · PR #PR-NUM |
+| Rama / PR | docs/cristian/estructura-docs · PR #8 |
 | PRDs relacionados | [[prds/cristian/agente/2026-12-23-hooks-duplicados\|2026-12-23-hooks-duplicados]] (su resumen anotó la falta de estructura; llega con el PR #7) |
 
 ## 1. Problema

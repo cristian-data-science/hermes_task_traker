@@ -16,7 +16,7 @@ Stack y comandos en [[brain/convenciones|convenciones]]; puesta en marcha y depl
 
 | PRD | Módulo | Dueño | Estado |
 |---|---|---|---|
-| [[prds/cristian/docs/2026-12-23-estructura-docs\|2026-12-23-estructura-docs]] | docs | Cristian | en PR (esta adopción) |
+| [[prds/cristian/docs/2026-12-23-estructura-docs\|2026-12-23-estructura-docs]] | docs | Cristian | en PR #8 (esta adopción) |
 | [[prds/cristian/agente/2026-12-23-hooks-duplicados\|2026-12-23-hooks-duplicados]] | agente | Cristian | hecho; en el PR #7, pendiente de revisión y merge. Llega a `master` con ese PR |
 | [[prds/cristian/agente/2026-09-22-contexto-colapsable-carpeta-nueva\|2026-09-22-contexto-colapsable-carpeta-nueva]] | agente | Cristian | el PRD dice «en desarrollo», pero su resumen existe desde el 2026-09-22: revisar y cerrar |
 | [[prds/cristian/agente/2026-09-08-revision-contrato-agentes\|2026-09-08-revision-contrato-agentes]] | agente | Cristian | sin fila «Estado»: es un análisis con propuestas, no un cambio |
@@ -166,7 +166,7 @@ Stack y comandos en [[brain/convenciones|convenciones]]; puesta en marcha y depl
 
 ## Qué necesito ahora (pizarrón de la semana)
 
-- [Cris] Revisar y mergear el PR #7 (hooks) y el PR de esta adopción. Después de cada
+- [Cris] Revisar y mergear el PR #7 (hooks) y el PR #8 (esta adopción). Después de cada
   merge, mover los PRDs de «activos» a «hechos» en este índice.
 - [Cris] Abrir `docs/` como vault en Obsidian y comprobar que los enlaces navegan.
 - [Cris] Decidir si los resúmenes nuevos usan `AAAA-MM-DD-pr<N>-<slug>.md`, como pide el

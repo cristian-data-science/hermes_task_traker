@@ -1,7 +1,7 @@
 # Resumen post-implementación: adopción de la estructura `docs/`
 
 **PRD:** `docs/prds/cristian/docs/2026-12-23-estructura-docs.md` · **Rama:**
-`docs/cristian/estructura-docs` · **PR:** #PR-NUM · **Fecha:** 2026-12-23 · **Deploy:** no
+`docs/cristian/estructura-docs` · **PR:** #8 · **Fecha:** 2026-12-23 · **Deploy:** no
 aplica (solo documentación y reglas; sin cambios de código)
 
 ## Qué se implementó
