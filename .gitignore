@@ -71,3 +71,8 @@ agent-bridge/.model-backup.json
 
 .vercel
 .env*
+
+# Vault de Obsidian en docs/: el workspace y la caché son por máquina
+docs/.obsidian/workspace.json
+docs/.obsidian/workspace-mobile.json
+docs/.obsidian/cache/
