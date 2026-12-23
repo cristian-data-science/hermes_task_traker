@@ -10,6 +10,7 @@
     "seed": "npx tsx scripts/seed.ts",
     "agent-bridge": "node agent-bridge/dispatcher.mjs",
     "agent-bridge:hooks": "node agent-bridge/register-hooks.mjs",
+    "agent-bridge:test": "node --test agent-bridge/register-hooks.test.mjs",
     "agent-bridge:daemon": "node agent-bridge/daemon.mjs",
     "agent-bridge:dev": "node agent-bridge/dev.mjs"
   },
