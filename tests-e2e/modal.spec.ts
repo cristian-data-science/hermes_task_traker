@@ -32,7 +32,7 @@ test.describe("modal móvil", () => {
     await gotoView(page, "Tablero");
     await openNewTaskModal(page);
 
-    const notes = page.getByPlaceholder(/Detalles, criterios/);
+    const notes = page.getByPlaceholder(/detalles, criterios/i);
     await expect(notes).toBeVisible();
     expect(await notes.evaluate((el: HTMLTextAreaElement) => el.rows)).toBe(3);
 
@@ -60,7 +60,7 @@ test.describe("modal móvil", () => {
       .locator(
         'xpath=ancestor::div[contains(@class,"rounded-t-2xl") or contains(@class,"rounded-el-lg")][1]',
       );
-    await panel.getByRole("button", { name: "Patagonia" }).click();
+    await panel.getByRole("radio", { name: "Patagonia" }).click();
     await expect(panel.getByText("Destino ClickUp")).toBeVisible({
       timeout: 30_000,
     });

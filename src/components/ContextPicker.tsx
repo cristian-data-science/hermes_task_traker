@@ -89,7 +89,7 @@ export function ContextPicker({
           {value.carpetas.map((p) => (
             <span
               key={p}
-              className="inline-flex max-w-full items-center gap-1 rounded-el border-el border-line bg-panel2 px-1.5 py-0.5 font-mono text-[10px] text-mute"
+              className="inline-flex max-w-full items-center gap-1 rounded-el border-el border-line bg-panel2 px-1.5 py-0.5 font-mono text-[11px] text-mute"
               title={p}
             >
               <FolderOpen className="h-3 w-3 shrink-0" />
@@ -107,7 +107,7 @@ export function ContextPicker({
           {value.archivos.map((p) => (
             <span
               key={p}
-              className="inline-flex max-w-full items-center gap-1 rounded-el border-el border-line bg-panel2 px-1.5 py-0.5 font-mono text-[10px] text-mute"
+              className="inline-flex max-w-full items-center gap-1 rounded-el border-el border-line bg-panel2 px-1.5 py-0.5 font-mono text-[11px] text-mute"
               title={p}
             >
               <FileText className="h-3 w-3 shrink-0" />
@@ -125,7 +125,7 @@ export function ContextPicker({
         </div>
       )}
       {esperando && (
-        <p className="mt-1 text-[10px] text-faint">
+        <p className="mt-1 text-[11px] text-faint">
           Eligiendo… (diálogo de Windows; si no aparece, mira si el navegador
           pidió permiso para abrir el protocolo)
         </p>

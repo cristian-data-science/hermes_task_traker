@@ -315,7 +315,7 @@ export function InboundSyncModal({ open, onClose }: InboundSyncModalProps) {
                   </p>
                   <p className="text-xs">
                     No hay tareas nuevas ni cambios de estado en los proyectos
-                    que monitoreás.
+                    que monitoreas.
                   </p>
                 </div>
               ) : (

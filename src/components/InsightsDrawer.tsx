@@ -482,7 +482,7 @@ export function InsightsDrawer({ open, onClose, tasks }: InsightsDrawerProps) {
                   Por día (últimos {rangeDays} · lunes a viernes)
                 </h3>
                 <p className="mb-2 text-[10px] text-faint">
-                  Tocá un día para ver sus imprevistos. Lo que surge sábado o
+                  Toca un día para ver sus imprevistos. Lo que surge sábado o
                   domingo cuenta como lunes.
                 </p>
                 <ul className="flex flex-col gap-1.5">

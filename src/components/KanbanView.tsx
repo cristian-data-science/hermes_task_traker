@@ -1,4 +1,6 @@
 import {
+  memo,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -29,26 +31,26 @@ import {
   sortableKeyboardCoordinates,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
+import { createPortal } from "react-dom";
 import { useSnapToStatus } from "../hooks/useSnapToStatus";
 import {
+  Check,
   Plus,
-  Inbox,
   Columns3,
   Eye,
   EyeOff,
   FolderTree,
   Loader2,
-  ChevronLeft,
-  ChevronRight,
   LocateFixed,
 } from "lucide-react";
 import { useMutation, useQuery, useAction } from "convex/react";
 import toast from "react-hot-toast";
 import type { Doc, Id } from "~/convex/_generated/dataModel";
 import { api } from "~/convex/_generated/api";
-import { KANBAN_COLUMNS, STATUSES, STATUS_META, type Status } from "../lib/constants";
+import { KANBAN_COLUMNS, STATUS_META, type Status } from "../lib/constants";
 import { TaskCard } from "./TaskCard";
-import { StatusDot } from "./Badges";
+import { Popover, PopoverItem, PopoverLabel, optionButton } from "./Popover";
+import { VIEW_ACTIONS_ID } from "./Toolbar";
 import { useSubtaskCounts } from "../hooks/useSubtaskCounts";
 import { useHiddenColumns } from "../hooks/useHiddenColumns";
 import { useGroupByProject } from "../hooks/useGroupByProject";
@@ -65,8 +67,14 @@ import { cn, isSuperUrgent } from "../lib/utils";
 import { startOfDay } from "date-fns";
 import { HoyPanel, HOY_PANEL_DROP_ID } from "./HoyPanel";
 
+/** Completadas visibles al abrir, y cuántas suma cada "Ver más". */
+const DONE_PAGE = 15;
+
 interface KanbanViewProps {
+  /** Tareas que pasan los filtros. */
   tasks: Doc<"tasks">[];
+  /** Todas: el panel Hoy no depende de los filtros del tablero. */
+  allTasks: Doc<"tasks">[];
   onEditTask: (task: Doc<"tasks">) => void;
   onNewTask: (status: Status) => void;
 }
@@ -82,11 +90,16 @@ const collisionDetection: CollisionDetection = (args) => {
   return hits.length > 0 ? hits : closestCorners(args);
 };
 
-export function KanbanView({ tasks, onEditTask, onNewTask }: KanbanViewProps) {
+export function KanbanView({
+  tasks,
+  allTasks,
+  onEditTask,
+  onNewTask,
+}: KanbanViewProps) {
   const changeStatus = useMutation(api.tasks.changeStatus);
   const reorderWithinStatus = useMutation(api.tasks.reorderWithinStatus);
   const addToHoy = useMutation(api.hoy.add);
-  const counts = useSubtaskCounts(tasks);
+  const counts = useSubtaskCounts();
   const { token } = useAuth();
   // Día actual (medianoche local) para los drops sobre el panel Hoy. El
   // cliente decide el día; el backend solo compara números (patrón catch-up).
@@ -164,7 +177,9 @@ export function KanbanView({ tasks, onEditTask, onNewTask }: KanbanViewProps) {
     }),
     [clickupState?.config?.mesaTecnica?.listId, tasks],
   );
-  const [menuOpen, setMenuOpen] = useState(false);
+  // Las opciones del tablero viven en la fila de filtros de la cabecera.
+  const [actionsSlot, setActionsSlot] = useState<HTMLElement | null>(null);
+  useEffect(() => setActionsSlot(document.getElementById(VIEW_ACTIONS_ID)), []);
 
   // ---- Estado optimista de columnas (ids ordenados por estado) ----
   const taskMap = useMemo(() => {
@@ -226,22 +241,11 @@ export function KanbanView({ tasks, onEditTask, onNewTask }: KanbanViewProps) {
   const cols: Cols = optimisticCols ?? serverCols;
   const latestServer = useRef(serverCols);
   const pending = useRef(false);
-  // Encuadre por estado (solo móvil): scroll-snap por columna + botones de
-  // salto. OFF = el scroll libre de siempre. Preferencia persistida.
+  // Encuadre por estado (solo teléfono): cada swipe deja una columna completa.
+  // OFF = scroll libre. Preferencia persistida.
   const { enabled: snapEnabled, toggle: toggleSnap } = useSnapToStatus();
   const boardScrollRef = useRef<HTMLDivElement>(null);
 
-  /** Salta al estado anterior/siguiente, alineado al inicio de su columna. */
-  function navigateStatus(dir: -1 | 1) {
-    const el = boardScrollRef.current;
-    if (!el) return;
-    const cols = Array.from(el.children) as HTMLElement[];
-    if (cols.length === 0) return;
-    const step = cols[0].getBoundingClientRect().width + 12; // ancho + gap
-    const idx = Math.round(el.scrollLeft / step);
-    const target = Math.min(Math.max(idx + dir, 0), cols.length - 1);
-    cols[target].scrollIntoView({ behavior: "smooth", inline: "start", block: "nearest" });
-  }
   latestServer.current = serverCols;
 
   // ===== Panéo horizontal con la ruedita (middle-drag) =====
@@ -455,168 +459,119 @@ export function KanbanView({ tasks, onEditTask, onNewTask }: KanbanViewProps) {
       onDragEnd={handleDragEnd}
       onDragCancel={handleDragCancel}
     >
-      {/* Barra superior: agrupar por proyecto + columnas visibles */}
-      <div className="relative mb-2 flex items-center justify-end gap-2 px-1">
-        <button
-          onClick={toggleGrouping}
-          className={cn(
-            "inline-flex items-center gap-1.5 rounded-el border-el border-line px-2.5 py-1.5 text-xs font-medium transition-colors",
-            groupByProject
-              ? "bg-accent text-acfg"
-              : "bg-panel2 text-mute hover:text-ink",
-          )}
-          title={
-            groupByProject
-              ? "Agrupado por proyecto. Arrastrar entre grupos NO cambia el proyecto: para eso, el destino ClickUp del modal."
-              : "Agrupar las tarjetas por proyecto de ClickUp"
-          }
-        >
-          <FolderTree className="h-3.5 w-3.5" />
-          Proyectos
-        </button>
-
-        <button
-          onClick={() => setMenuOpen((o) => !o)}
-          className={cn(
-            "inline-flex items-center gap-1.5 rounded-el border-el border-line bg-panel2 px-2.5 py-1.5 text-xs font-medium transition-colors",
-            menuOpen ? "text-ink ring-1 ring-accent" : "text-mute hover:text-ink",
-          )}
-          title="Mostrar / ocultar columnas"
-        >
-          <Columns3 className="h-3.5 w-3.5" />
-          Columnas
-          {hidden.length > 0 && (
-            <span className="rounded-full bg-accent px-1.5 text-[10px] font-bold text-acfg">
-              {hidden.length}
-            </span>
-          )}
-        </button>
-
-        {/* Encuadre por estado (solo móvil): snap por columna + flechas de
-            salto. En desktop no se muestran: la web de escritorio no cambia. */}
-        <div className="hidden items-center gap-1 sm:flex">
-          <button
-            onClick={toggleSnap}
-            className={cn(
-              "inline-flex items-center gap-1.5 rounded-el border-el border-line px-2.5 py-1.5 text-xs font-medium transition-colors",
-              snapEnabled
-                ? "bg-accent text-acfg"
-                : "bg-panel2 text-mute hover:text-ink",
-            )}
-            title={
-              snapEnabled
-                ? "Encuadre por estado activo: cada swipe deja un estado completo. Clic para scroll libre."
-                : "Scroll libre. Clic para encuadrar por estado al deslizar."
-            }
-          >
-            <LocateFixed className="h-3.5 w-3.5" />
-            Encuadre
-          </button>
-          {snapEnabled && (
-            <>
-              <button
-                onClick={() => navigateStatus(-1)}
-                title="Estado anterior"
-                aria-label="Estado anterior"
-                className="inline-flex items-center rounded-el border-el border-line bg-panel2 px-1.5 py-1.5 text-mute transition-colors hover:text-ink"
-              >
-                <ChevronLeft className="h-3.5 w-3.5" />
-              </button>
-              <button
-                onClick={() => navigateStatus(1)}
-                title="Estado siguiente"
-                aria-label="Estado siguiente"
-                className="inline-flex items-center rounded-el border-el border-line bg-panel2 px-1.5 py-1.5 text-mute transition-colors hover:text-ink"
-              >
-                <ChevronRight className="h-3.5 w-3.5" />
-              </button>
-            </>
-          )}
-        </div>
-
-        {menuOpen && (
+      {actionsSlot &&
+        createPortal(
           <>
-            {/* Cerrar al clicar fuera */}
-            <div
-              className="fixed inset-0 z-10"
-              onClick={() => setMenuOpen(false)}
-            />
-            <div className="absolute right-0 top-full z-20 mt-1 w-52 rounded-el-lg border-el border-line bg-panel p-1.5 shadow-el-lg">
-              <div className="mb-1 flex items-center justify-between px-1.5">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-faint">
-                  Mostrar columnas
-                </span>
-                {hidden.length > 0 && (
-                  <button
-                    onClick={showAll}
-                    className="text-[10px] font-semibold text-accent hover:underline"
-                  >
-                    Mostrar todo
-                  </button>
-                )}
-              </div>
-              {STATUSES.map((s) => {
-                const meta = STATUS_META[s];
-                const hidden_ = isHidden(s);
-                return (
-                  <button
-                    key={s}
-                    onClick={() => toggle(s)}
-                    style={{ "--tone": meta.tone } as CSSProperties}
-                    className={cn(
-                      "flex w-full items-center gap-2 rounded-el px-1.5 py-1.5 text-sm transition-colors hover:bg-panel2",
-                      hidden_ && "opacity-50",
-                    )}
-                  >
-                    <meta.Icon
-                      className="h-3.5 w-3.5 shrink-0"
-                      style={{ color: "var(--tone)" }}
-                    />
-                    <span className="flex-1 text-left text-ink">{meta.label}</span>
-                    {hidden_ ? (
-                      <EyeOff className="h-3.5 w-3.5 text-faint" />
-                    ) : (
-                      <Eye className="h-3.5 w-3.5 text-mute" />
-                    )}
-                  </button>
-                );
-              })}
+            <button
+              onClick={toggleGrouping}
+              aria-pressed={groupByProject}
+              aria-label="Agrupar por proyecto"
+              className={optionButton(groupByProject)}
+              title={
+                groupByProject
+                  ? "Agrupado por proyecto. Arrastrar entre grupos NO cambia el proyecto: para eso, el destino ClickUp de la tarea."
+                  : "Agrupar las tarjetas por proyecto de ClickUp"
+              }
+            >
+              <FolderTree className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Proyectos</span>
+            </button>
 
-              {/* Mantenimiento de la agrupación por proyecto.
-                  Vive en el menú y no en el aviso de abajo porque ese aviso
-                  solo aparece cuando NINGUNA tarea tiene proyecto resuelto:
-                  una vez resuelta la primera, desaparecía y ya no quedaba
-                  ninguna forma de recalcular una ubicación que cambió. */}
-              <div className="mt-1 border-t border-line pt-1">
-                <span className="block px-1.5 pb-1 text-[10px] font-bold uppercase tracking-wider text-faint">
-                  Proyectos
-                </span>
-                <button
-                  onClick={() => {
-                    setMenuOpen(false);
-                    void handleResolveProjects(true);
-                  }}
-                  disabled={resolving}
-                  className="flex w-full items-center gap-2 rounded-el px-1.5 py-1.5 text-sm transition-colors hover:bg-panel2 disabled:opacity-60"
-                >
-                  {resolving ? (
-                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-accent" />
-                  ) : (
-                    <FolderTree className="h-3.5 w-3.5 shrink-0 text-accent" />
+            <Popover
+              label="Columnas y opciones del tablero"
+              triggerClassName={(open) => optionButton(open)}
+              trigger={
+                <>
+                  <Columns3 className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Columnas</span>
+                  {hidden.length > 0 && (
+                    <span
+                      className="rounded-full bg-accent px-1.5 text-[10px] font-bold text-acfg"
+                      title={`${hidden.length} ocultas`}
+                    >
+                      {hidden.length}
+                    </span>
                   )}
-                  <span className="flex-1 text-left text-ink">
-                    Recalcular ubicaciones
-                  </span>
-                </button>
-                <p className="px-1.5 pb-1 text-[10px] leading-tight text-faint">
-                  Relee de ClickUp en qué proyecto vive cada tarea. Usalo si
-                  moviste algo de list y quedó agrupado donde no va.
-                </p>
-              </div>
-            </div>
-          </>
+                </>
+              }
+            >
+              {(close) => (
+                <>
+                  <div className="flex items-center justify-between pr-2">
+                    <PopoverLabel>Mostrar columnas</PopoverLabel>
+                    {hidden.length > 0 && (
+                      <button
+                        onClick={showAll}
+                        className="text-[11px] font-semibold text-accent hover:underline"
+                      >
+                        Mostrar todo
+                      </button>
+                    )}
+                  </div>
+                  {KANBAN_COLUMNS.map((s) => {
+                    const meta = STATUS_META[s];
+                    const off = isHidden(s);
+                    return (
+                      <PopoverItem
+                        key={s}
+                        onClick={() => toggle(s)}
+                        aria-pressed={!off}
+                        icon={
+                          <meta.Icon
+                            className={cn("h-4 w-4 shrink-0", off && "opacity-40")}
+                            style={{ color: meta.tone }}
+                          />
+                        }
+                        aside={
+                          off ? (
+                            <EyeOff className="h-4 w-4 text-faint" />
+                          ) : (
+                            <Eye className="h-4 w-4 text-mute" />
+                          )
+                        }
+                      >
+                        <span className={cn(off && "text-faint")}>{meta.label}</span>
+                      </PopoverItem>
+                    );
+                  })}
+
+                  <div className="my-1.5 border-t border-line" />
+                  <div className="sm:hidden">
+                    <PopoverItem
+                      onClick={toggleSnap}
+                      aria-pressed={snapEnabled}
+                      icon={<LocateFixed className="h-4 w-4 shrink-0 text-mute" />}
+                      aside={snapEnabled && <Check className="h-4 w-4 text-accent" />}
+                    >
+                      Encuadrar al deslizar
+                    </PopoverItem>
+                  </div>
+                  {/* Vive en el menú y no solo en el aviso de abajo: ese aviso
+                      desaparece apenas se resuelve la primera tarea, y sin esto
+                      no habría forma de corregir una ubicación que cambió. */}
+                  <PopoverItem
+                    onClick={() => {
+                      close();
+                      void handleResolveProjects(true);
+                    }}
+                    disabled={resolving}
+                    title="Vuelve a leer de ClickUp en qué proyecto vive cada tarea. Úsalo si moviste algo de lista y quedó agrupado donde no va."
+                    icon={
+                      resolving ? (
+                        <Loader2 className="h-4 w-4 shrink-0 animate-spin text-accent" />
+                      ) : (
+                        <FolderTree className="h-4 w-4 shrink-0 text-mute" />
+                      )
+                    }
+                  >
+                    Recalcular proyectos
+                  </PopoverItem>
+                </>
+              )}
+            </Popover>
+          </>,
+          actionsSlot,
         )}
-      </div>
 
       {/* Aviso cuando la agrupación no tiene con qué agrupar: sin esto, el
           tablero se ve igual que sin agrupar y no hay pista del motivo. */}
@@ -644,8 +599,8 @@ export function KanbanView({ tasks, onEditTask, onNewTask }: KanbanViewProps) {
 
       {/* Panel Hoy a la izquierda + tablero: comparten el DndContext para que
           las tarjetas se puedan soltar sobre el panel y queden sumadas al día. */}
-      <div className="flex w-full items-start gap-3">
-        <HoyPanel tasks={tasks} onEditTask={onEditTask} />
+      <div className="flex w-full flex-col gap-3 sm:min-h-0 sm:flex-1 sm:flex-row">
+        <HoyPanel tasks={allTasks} onEditTask={onEditTask} />
 
         {/* Scroll horizontal; el snap móvil se desactiva durante el drag.
             Con "Encuadre por estado" activo, cada swipe queda alineado a un
@@ -658,7 +613,7 @@ export function KanbanView({ tasks, onEditTask, onNewTask }: KanbanViewProps) {
           onPointerUp={handleBoardPanEnd}
           onPointerCancel={handleBoardPanEnd}
           className={cn(
-            "flex h-full min-w-0 flex-1 gap-3 overflow-x-auto px-1 pb-2",
+            "flex min-w-0 gap-3 overflow-x-auto sm:min-h-0 sm:flex-1",
             panning && "cursor-ew-resize select-none",
             activeId
               ? "snap-none"
@@ -673,10 +628,11 @@ export function KanbanView({ tasks, onEditTask, onNewTask }: KanbanViewProps) {
               status={status}
               ids={cols[status]}
               taskMap={taskMap}
+              dragging={activeId !== null}
               counts={counts}
               highlight={activeId !== null && overCol === status}
               onEditTask={onEditTask}
-              onNewTask={() => onNewTask(status)}
+              onNewTask={onNewTask}
               groupByProject={groupByProject}
               groupOpts={groupOpts}
             />
@@ -688,12 +644,7 @@ export function KanbanView({ tasks, onEditTask, onNewTask }: KanbanViewProps) {
       <DragOverlay>
         {activeTask ? (
           <div className="rotate-[1.5deg] scale-[1.03] cursor-grabbing shadow-el-lg">
-            <TaskCard
-              task={activeTask}
-              subtaskCount={counts[activeTask._id]}
-              variant="kanban"
-              layoutAnim={false}
-            />
+            <TaskCard task={activeTask} subtaskCount={counts[activeTask._id]} />
           </div>
         ) : null}
       </DragOverlay>
@@ -702,11 +653,12 @@ export function KanbanView({ tasks, onEditTask, onNewTask }: KanbanViewProps) {
 }
 
 /** Columna sortable del Kanban. */
-function Column({
+const Column = memo(function Column({
   status,
   ids,
   taskMap,
   counts,
+  dragging,
   highlight,
   onEditTask,
   onNewTask,
@@ -717,9 +669,11 @@ function Column({
   ids: string[];
   taskMap: Record<string, Doc<"tasks">>;
   counts: Record<string, { done: number; total: number }>;
+  /** Hay un arrastre en curso (en cualquier columna). */
+  dragging: boolean;
   highlight: boolean;
   onEditTask: (t: Doc<"tasks">) => void;
-  onNewTask: () => void;
+  onNewTask: (status: Status) => void;
   groupByProject: boolean;
   groupOpts: GroupOptions;
 }) {
@@ -728,6 +682,12 @@ function Column({
     id: status,
     data: { type: "column", status },
   });
+
+  // Completado es un registro que solo crece: se muestra por tandas. Era la
+  // columna que más pesaba y la que menos se mira.
+  const [limit, setLimit] = useState(DONE_PAGE);
+  const paged = status === "completado" && ids.length > limit;
+  const visible = useMemo(() => (paged ? ids.slice(0, limit) : ids), [ids, paged, limit]);
 
   /** Cuántas tarjetas tiene cada grupo en esta columna (para el contador). */
   const groupSizes = useMemo(() => {
@@ -741,26 +701,21 @@ function Column({
   }, [ids, taskMap, groupByProject, groupOpts]);
 
   return (
-    <div className="flex w-[82vw] shrink-0 snap-start snap-always flex-col sm:w-72">
-      {/* Header */}
-      <div className="mb-2 flex items-center justify-between px-1">
-        <div className="flex items-center gap-2">
-          <StatusDot status={status} />
-          <h3
-            className="flex items-center gap-1.5 text-sm font-semibold text-ink"
-            style={{ "--tone": meta.tone } as CSSProperties}
-          >
-            <meta.Icon className="h-4 w-4" style={{ color: "var(--tone)" }} />
-            {meta.label}
-          </h3>
-          <span className="rounded-full border-el border-line bg-panel2 px-1.5 text-xs font-medium text-mute">
-            {ids.length}
-          </span>
-        </div>
+    <section
+      aria-label={meta.label}
+      style={{ "--tone": meta.tone } as CSSProperties}
+      className="flex w-[82vw] shrink-0 snap-start snap-always flex-col sm:min-h-0 sm:w-72"
+    >
+      {/* Header: fijo arriba, la que scrollea es la lista */}
+      <div className="flex h-9 shrink-0 items-center gap-2 px-2">
+        <meta.Icon className="h-4 w-4 shrink-0" style={{ color: "var(--tone)" }} />
+        <h2 className="text-sm font-semibold text-ink">{meta.label}</h2>
+        <span className="text-xs tabular-nums text-mute">{ids.length}</span>
         <button
-          onClick={onNewTask}
-          className="rounded-el p-1 text-faint transition-colors hover:bg-panel2 hover:text-ink"
-          title="Nueva tarea"
+          onClick={() => onNewTask(status)}
+          className="ml-auto grid h-7 w-7 place-items-center rounded-el text-faint transition-colors hover:bg-panel2 hover:text-ink"
+          title={`Nueva tarea en ${meta.label}`}
+          aria-label={`Nueva tarea en ${meta.label}`}
         >
           <Plus className="h-4 w-4" />
         </button>
@@ -769,104 +724,95 @@ function Column({
       {/* Drop zone + lista sortable */}
       <div
         ref={setNodeRef}
-        style={{ "--tone": meta.tone, minHeight: 140 } as CSSProperties}
         className={cn(
-          "flex flex-1 flex-col gap-2 rounded-el-lg p-2 transition-all duration-150",
+          "col-scroll flex min-h-[140px] flex-1 flex-col gap-2 rounded-el-lg p-1.5 transition-colors duration-150 sm:min-h-0 sm:overflow-y-auto sm:overscroll-y-contain",
           highlight
-            ? "bg-panel2 ring-2 ring-accent"
-            : "col-drop ring-1 ring-transparent",
+            ? "bg-panel2 ring-2 ring-inset ring-accent"
+            : "col-drop ring-1 ring-inset ring-transparent",
         )}
       >
-        <SortableContext items={ids} strategy={verticalListSortingStrategy}>
-          {ids.map((id, i) => {
+        <SortableContext items={visible} strategy={verticalListSortingStrategy}>
+          {visible.map((id, i) => {
             // Encabezado de grupo cuando cambia respecto de la tarjeta
-            // anterior. Como el array ya viene particionado por grupo, sale
-            // exactamente uno por grupo. Si la columna tiene un solo grupo no
-            // se dibuja: no aportaría nada.
+            // anterior. El array ya viene particionado por grupo, así que sale
+            // exactamente uno por grupo, incluso si la columna tiene uno solo:
+            // ocultarlo dejaba una línea de color sin explicación.
             const group = groupByProject
               ? groupOfTask(taskMap[id], groupOpts)
               : null;
             const prevGroup =
               groupByProject && i > 0
-                ? groupOfTask(taskMap[ids[i - 1]], groupOpts)
+                ? groupOfTask(taskMap[visible[i - 1]], groupOpts)
                 : null;
-            // Antes se ocultaba el encabezado cuando la columna tenía un
-            // solo grupo. Parecía elegante, pero cuando TODO caía en
-            // "Sueltas" el resultado era una línea de color sin ninguna
-            // explicación: la función no andaba y no había forma de saberlo.
             const showHeader = !!group && group.key !== prevGroup?.key;
             return (
               <div key={id} className={cn(showHeader && "mt-1 first:mt-0")}>
                 {showHeader && group && (
-                  <div className="mb-1 flex items-center gap-1.5 px-0.5">
-                    <span
+                  <div className="mb-1.5 flex items-center gap-1.5 px-0.5 text-[11px]">
+                    <FolderTree
                       className={cn(
-                        "h-3 w-[3px] shrink-0 rounded-sm",
-                        group.isLoose ? "bg-line2" : "bg-accent",
+                        "h-3 w-3 shrink-0",
+                        group.isLoose ? "text-faint" : "text-accent",
                       )}
                     />
                     <span
                       className={cn(
-                        "min-w-0 flex-1 truncate text-[11px] font-medium",
-                        group.isLoose ? "text-mute" : "text-accent",
+                        "min-w-0 flex-1 truncate font-semibold",
+                        group.isLoose ? "text-mute" : "text-ink",
                       )}
                       title={group.label}
                     >
                       {group.label}
                     </span>
-                    <span className="shrink-0 text-[10px] text-faint">
+                    <span className="shrink-0 tabular-nums text-faint">
                       {groupSizes.get(group.key) ?? 0}
                     </span>
                   </div>
                 )}
-                <div
-                  className={cn(
-                    groupByProject &&
-                      "border-l-2 pl-1.5 " +
-                        (group?.isLoose ? "border-line" : "border-accent/30"),
-                  )}
-                >
-                  <SortableTask
-                    task={taskMap[id]}
-                    count={counts[id]}
-                    subtitle={
-                      groupByProject ? subtitleOfTask(taskMap[id]) : ""
-                    }
-                    onClick={() => onEditTask(taskMap[id])}
-                  />
-                </div>
+                <SortableTask
+                  task={taskMap[id]}
+                  count={counts[id]}
+                  subtitle={groupByProject ? subtitleOfTask(taskMap[id]) : ""}
+                  onOpen={onEditTask}
+                />
               </div>
             );
           })}
         </SortableContext>
+        {paged && (
+          <button
+            onClick={() => setLimit((n) => n + DONE_PAGE * 2)}
+            className="shrink-0 rounded-el border-el border-dashed border-line py-2 text-xs font-medium text-mute transition-colors hover:bg-panel2 hover:text-ink"
+          >
+            Ver más · quedan {ids.length - limit}
+          </button>
+        )}
         {ids.length === 0 && (
-          <div
+          <p
             className={cn(
-              "flex flex-1 flex-col items-center justify-center gap-1 rounded-el border-2 border-dashed text-xs transition-colors",
-              highlight
-                ? "border-accent text-accent"
-                : "border-line text-faint",
+              "grid flex-1 place-items-center rounded-el text-xs sm:max-h-32",
+              dragging && "border-2 border-dashed",
+              highlight ? "border-accent text-accent" : "border-line text-faint",
             )}
           >
-            <Inbox className="h-4 w-4" />
-            Suelta aquí
-          </div>
+            {dragging ? "Suelta aquí" : "Sin tareas"}
+          </p>
         )}
       </div>
-    </div>
+    </section>
   );
-}
+});
 
 /** Tarjeta sortable: el wrapper recibe los transforms de dnd-kit. */
 function SortableTask({
   task,
   count,
-  onClick,
+  onOpen,
   subtitle,
 }: {
   task: Doc<"tasks">;
   count?: { done: number; total: number };
-  onClick: () => void;
+  onOpen: (task: Doc<"tasks">) => void;
   /** Ruta dentro del proyecto ("FASE 1 › Correcciones"), si se agrupa. */
   subtitle?: string;
 }) {
@@ -892,23 +838,17 @@ function SortableTask({
       {...attributes}
       {...listeners}
       className={cn(
-        "touch-manipulation",
-        isDragging ? "cursor-grabbing" : "cursor-grab",
+        "touch-manipulation rounded-el-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent",
+        // Mientras se arrastra, la original queda como hueco tenue.
+        isDragging ? "cursor-grabbing opacity-30 grayscale" : "cursor-grab",
       )}
     >
-      {/* Mientras se arrastra, la original queda como hueco tenue */}
-      <div className={cn(isDragging && "opacity-30 grayscale")}>
-        <TaskCard
-          task={task}
-          subtaskCount={count}
-          subtitle={subtitle}
-          layoutAnim={false}
-          onClick={() => {
-            if (!isDragging) onClick();
-          }}
-          variant="kanban"
-        />
-      </div>
+      <TaskCard
+        task={task}
+        subtaskCount={count}
+        subtitle={subtitle}
+        onOpen={onOpen}
+      />
     </div>
   );
 }

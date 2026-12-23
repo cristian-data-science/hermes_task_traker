@@ -1,5 +1,4 @@
 import { useMemo, useState, type CSSProperties } from "react";
-import { motion } from "framer-motion";
 import {
   ChevronLeft,
   ChevronRight,
@@ -36,6 +35,8 @@ const WEEKDAYS = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"];
  */
 export function CalendarView({ tasks, onEditTask }: CalendarViewProps) {
   const [month, setMonth] = useState(() => startOfMonth(new Date()));
+  /** Día desplegado: muestra todas sus tareas en vez de las tres primeras. */
+  const [openDay, setOpenDay] = useState<string | null>(null);
   const today = new Date();
 
   // Indexar tareas por día (yyyy-MM-dd) + las que no tienen fecha reconocible
@@ -54,6 +55,12 @@ export function CalendarView({ tasks, onEditTask }: CalendarViewProps) {
         if (arr) arr.push(t);
         else map.set(key, [t]);
       }
+    }
+    // Solo se ven tres por día: que no las ocupen las ya completadas.
+    for (const list of map.values()) {
+      list.sort(
+        (a, b) => Number(a.status === "completado") - Number(b.status === "completado"),
+      );
     }
     return { byDay: map, undated };
   }, [tasks]);
@@ -79,6 +86,7 @@ export function CalendarView({ tasks, onEditTask }: CalendarViewProps) {
             onClick={() => setMonth((m) => addMonths(m, -1))}
             className="btn-ghost p-2"
             title="Mes anterior"
+            aria-label="Mes anterior"
           >
             <ChevronLeft className="h-4 w-4" />
           </button>
@@ -92,6 +100,7 @@ export function CalendarView({ tasks, onEditTask }: CalendarViewProps) {
             onClick={() => setMonth((m) => addMonths(m, 1))}
             className="btn-ghost p-2"
             title="Mes siguiente"
+            aria-label="Mes siguiente"
           >
             <ChevronRight className="h-4 w-4" />
           </button>
@@ -136,18 +145,22 @@ export function CalendarView({ tasks, onEditTask }: CalendarViewProps) {
                     {format(day, "d")}
                   </span>
                   {dayTasks.length > 3 && (
-                    <span className="text-[9px] font-bold text-faint">
-                      +{dayTasks.length - 3}
-                    </span>
+                    <button
+                      onClick={() => setOpenDay(openDay === key ? null : key)}
+                      aria-expanded={openDay === key}
+                      title={openDay === key ? "Ver menos" : "Ver todas las del día"}
+                      className="rounded-el px-1 text-[10px] font-bold text-mute hover:bg-panel2 hover:text-ink sm:text-xs"
+                    >
+                      {openDay === key ? "−" : `+${dayTasks.length - 3}`}
+                    </button>
                   )}
                 </div>
                 <div className="space-y-0.5">
-                  {dayTasks.slice(0, 3).map((t) => {
+                  {(openDay === key ? dayTasks : dayTasks.slice(0, 3)).map((t) => {
                     const meta = STATUS_META[t.status];
                     return (
-                      <motion.button
+                      <button
                         key={`${key}-${t._id}`}
-                        whileTap={{ scale: 0.96 }}
                         onClick={() => onEditTask(t)}
                         title={`${meta.label} · ${t.title}`}
                         style={{ "--tone": meta.tone } as CSSProperties}
@@ -161,7 +174,7 @@ export function CalendarView({ tasks, onEditTask }: CalendarViewProps) {
                           style={{ background: "var(--tone)" }}
                         />
                         <span className="align-middle text-ink">{t.title}</span>
-                      </motion.button>
+                      </button>
                     );
                   })}
                 </div>

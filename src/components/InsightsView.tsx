@@ -567,8 +567,8 @@ export function InsightsView() {
                   {m.correlacion.tranquilos.dias === 0 || m.correlacion.ruidosos.dias === 0
                     ? "Todavía no hay suficientes días de ambos tipos para comparar."
                     : m.correlacion.ruidosos.pct < m.correlacion.tranquilos.pct
-                      ? "Los días ruidosos completás MENOS de lo planeado: cada imprevisto tiene costo visible."
-                      : "Por ahora el ruido no te está comiendo lo planificado. Seguí midiendo."}
+                      ? "Los días ruidosos completas MENOS de lo planeado: cada imprevisto tiene costo visible."
+                      : "Por ahora el ruido no te está comiendo lo planificado. Sigue midiendo."}
                 </p>
               </div>
             </div>

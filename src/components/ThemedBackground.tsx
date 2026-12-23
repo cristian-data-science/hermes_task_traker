@@ -41,8 +41,6 @@ function MatrixRain() {
     let w = 0;
     let h = 0;
     let drops: number[] = [];
-    let raf = 0;
-    let last = 0;
 
     function resize() {
       w = canvas!.width = window.innerWidth;
@@ -58,13 +56,13 @@ function MatrixRain() {
     resize();
     window.addEventListener("resize", resize);
 
-    function draw(t: number) {
-      raf = requestAnimationFrame(draw);
-      if (t - last < 55) return; // ~18 fps, sutil y barato
-      last = t;
+    function draw() {
+      // Sin nadie mirando no se dibuja: ni en otra pestaña, ni con otra
+      // ventana al frente.
+      if (document.hidden || !document.hasFocus()) return;
 
       // Trail: desvanecer con el color del fondo del tema matrix
-      ctx!.fillStyle = "rgba(1, 6, 3, 0.10)";
+      ctx!.fillStyle = "rgba(1, 6, 3, 0.16)";
       ctx!.fillRect(0, 0, w, h);
       ctx!.font = `${fontSize}px "JetBrains Mono", monospace`;
 
@@ -81,10 +79,11 @@ function MatrixRain() {
         drops[i]++;
       }
     }
-    raf = requestAnimationFrame(draw);
+    // 10 cuadros por segundo: la lluvia se ve igual y cuesta la mitad.
+    const timer = window.setInterval(draw, 100);
 
     return () => {
-      cancelAnimationFrame(raf);
+      window.clearInterval(timer);
       window.removeEventListener("resize", resize);
     };
   }, []);

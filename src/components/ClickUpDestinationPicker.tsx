@@ -426,7 +426,7 @@ export function ClickUpDestinationPicker({
             onClick={() => void loadFolders(true)}
             disabled={loadingFolders}
             title="Refrescar la lista de proyectos desde ClickUp"
-            className="inline-flex items-center gap-1 text-[10px] text-faint hover:text-ink disabled:opacity-50"
+            className="inline-flex items-center gap-1 text-[11px] text-faint hover:text-ink disabled:opacity-50"
           >
             <RefreshCw
               className={cn("h-3 w-3", loadingFolders && "animate-spin")}
@@ -443,7 +443,7 @@ export function ClickUpDestinationPicker({
           jerarquía completa. Es lo primero que se ve al reabrir la tarea. */}
       {(breadcrumb.length > 0 || resolvingPath || pathError) && (
         <div className="mb-2.5 rounded-el border-el border-line bg-panel px-2 py-1.5">
-          <p className="mb-0.5 text-[10px] uppercase tracking-wide text-faint">
+          <p className="mb-0.5 text-[11px] uppercase tracking-wide text-faint">
             Ubicación en ClickUp
           </p>
           {resolvingPath && breadcrumb.length === 0 ? (
@@ -480,7 +480,7 @@ export function ClickUpDestinationPicker({
             </div>
           )}
           {savedPath && value === initialValueRef.current && (
-            <p className="mt-0.5 text-[10px] leading-snug text-faint">
+            <p className="mt-0.5 text-[11px] leading-snug text-faint">
               La tarea cuelga del último nivel.
             </p>
           )}
@@ -576,7 +576,7 @@ export function ClickUpDestinationPicker({
               {!selectedFolder && value && (
                 <p className="px-2 py-1.5 text-[11px] leading-snug text-mute">
                   Esta tarea ya está anclada a un destino que no coincide con
-                  ninguno de los proyectos listados. Si no tocás nada, el destino
+                  ninguno de los proyectos listados. Si no tocas nada, el destino
                   se mantiene; elige un proyecto solo si quieres moverla.
                 </p>
               )}
@@ -612,7 +612,7 @@ export function ClickUpDestinationPicker({
             if (recent.length === 0) return null;
             return (
               <div className="mt-2 flex flex-wrap gap-1">
-                <span className="text-[10px] text-faint">Recientes:</span>
+                <span className="text-[11px] text-faint">Recientes:</span>
                 {recent.slice(0, 3).map((parentId) => {
                   let label = parentId;
                   for (const proj of config.projects) {
@@ -632,7 +632,7 @@ export function ClickUpDestinationPicker({
                         setMode("proyecto");
                         onChange(parentId);
                       }}
-                      className="chip px-1.5 py-0.5 text-[10px]"
+                      className="chip px-1.5 py-0.5 text-[11px]"
                     >
                       {label}
                     </button>
@@ -908,6 +908,8 @@ export function DestinationSearch({
           }}
           onKeyDown={(e) => {
             if (e.key === "Escape") {
+              // Con la lista abierta, Escape la cierra a ella y no al modal.
+              if (open) e.stopPropagation();
               setOpen(false);
               return;
             }
@@ -950,7 +952,7 @@ export function DestinationSearch({
             <p className="px-3 py-2.5 text-xs text-danger">{error}</p>
           ) : query.trim().length < 2 ? (
             <p className="px-3 py-2.5 text-xs text-faint">
-              Escribí al menos 2 letras…
+              Escribe al menos 2 letras…
             </p>
           ) : hits.length === 0 ? (
             <p className="px-3 py-2.5 text-xs text-faint">
@@ -983,7 +985,7 @@ export function DestinationSearch({
                     )}
                     <span className="truncate">{h.name}</span>
                   </p>
-                  <p className="truncate text-[10px] text-faint">{crumb}</p>
+                  <p className="truncate text-[11px] text-faint">{crumb}</p>
                 </button>
               );
             })

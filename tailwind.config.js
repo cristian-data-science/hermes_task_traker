@@ -1,5 +1,18 @@
+/**
+ * Token de color con soporte de opacidad (`bg-accent/10`). Tailwind no puede
+ * inyectar alfa en un `var(--x)` pelado: descarta la clase EN SILENCIO, y así
+ * 19 clases del proyecto nunca llegaron al CSS.
+ */
+const token = (name) =>
+  `color-mix(in srgb, var(--${name}) calc(<alpha-value> * 100%), transparent)`;
+
 /** @type {import('tailwindcss').Config} */
 export default {
+  // `dark:` sigue al TEMA de la app, no a la preferencia del sistema operativo.
+  darkMode: [
+    "variant",
+    ['[data-theme="matrix"] &', '[data-theme="terminal"] &'],
+  ],
   content: ["./index.html", "./src/**/*.{js,ts,jsx,tsx}"],
   theme: {
     extend: {
@@ -9,18 +22,18 @@ export default {
       },
       colors: {
         // Tokens temáticos (CSS variables — cambian con data-theme)
-        canvas: "var(--bg)",
-        canvas2: "var(--bg-soft)",
-        panel: "var(--surface)",
-        panel2: "var(--surface-2)",
-        line: "var(--border)",
-        line2: "var(--border-strong)",
-        ink: "var(--text)",
-        mute: "var(--muted)",
-        faint: "var(--faint)",
-        accent: "var(--accent)",
-        acfg: "var(--accent-fg)",
-        danger: "var(--danger)",
+        canvas: token("bg"),
+        canvas2: token("bg-soft"),
+        panel: token("surface"),
+        panel2: token("surface-2"),
+        line: token("border"),
+        line2: token("border-strong"),
+        ink: token("text"),
+        mute: token("muted"),
+        faint: token("faint"),
+        accent: token("accent"),
+        acfg: token("accent-fg"),
+        danger: token("danger"),
       },
       borderRadius: {
         el: "var(--radius)",

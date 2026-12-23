@@ -58,6 +58,9 @@ export function CatchupPinButton({
   return (
     <button
       onClick={(e) => void onClick(e)}
+      // El contenedor sortable escucha el teclado: sin esto, Enter arrastraría.
+      onKeyDown={(e) => e.stopPropagation()}
+      data-no-dnd
       title={flagged ? "Quitar del catch-up" : "Llevar al catch-up"}
       aria-label={flagged ? "Quitar del catch-up" : "Llevar al catch-up"}
       aria-pressed={flagged}
@@ -68,7 +71,7 @@ export function CatchupPinButton({
           : "text-faint hover:bg-panel2 hover:text-accent",
         // Marcada, el pin se ve SIEMPRE: si desapareciera con el mouse, el
         // tablero no te avisaría de nada al mirarlo de reojo.
-        revealOnHover && !flagged && "opacity-0 group-hover:opacity-100",
+        revealOnHover && !flagged && "reveal",
         className,
       )}
     >
@@ -94,11 +97,15 @@ export function CatchupPinButton({
 export function CatchupNoteField({ task }: { task: Doc<"tasks"> }) {
   const { token } = useAuth();
   const toggle = useMutation(api.tasks.toggleCatchupFlag);
-  const flagged = !!task.catchupFlag;
+  // Estado propio: el modal trabaja con una copia fija de la tarea, así que
+  // leer `task.catchupFlag` dejaba el interruptor sin reaccionar al clic.
+  const [flagged, setFlagged] = useState(!!task.catchupFlag);
   const [note, setNote] = useState(task.catchupNote ?? "");
 
   async function persist(nextFlag: boolean, nextNote: string) {
     if (!token) return;
+    const before = flagged;
+    setFlagged(nextFlag);
     try {
       await toggle({
         sessionToken: token,
@@ -107,6 +114,7 @@ export function CatchupNoteField({ task }: { task: Doc<"tasks"> }) {
         note: nextNote.trim() || undefined,
       });
     } catch (err) {
+      setFlagged(before);
       toast.error(err instanceof Error ? err.message : "No se pudo guardar");
     }
   }

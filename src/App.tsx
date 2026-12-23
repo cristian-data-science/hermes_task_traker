@@ -1,28 +1,73 @@
-import { useMemo, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useQuery } from "convex/react";
-import { AnimatePresence, motion } from "framer-motion";
-import { WifiOff } from "lucide-react";
+import { ClipboardList, Loader2, SearchX, WifiOff } from "lucide-react";
 import { useAuth, AuthProvider } from "./hooks/useAuth";
 import { useTheme, type ThemeId } from "./hooks/useTheme";
 import { useOnlineStatus, useIsMobileLike } from "./hooks/useOnlineStatus";
+import { useShortcuts } from "./hooks/useShortcuts";
+import { useStableDocs } from "./hooks/useStableDocs";
+import { useView, VIEW_MODES } from "./hooks/useView";
 import { api } from "~/convex/_generated/api";
 import type { Doc } from "~/convex/_generated/dataModel";
 import type { Area, Status } from "./lib/constants";
-import { LoginScreen } from "./components/LoginScreen";
-import { Toolbar, type ViewMode } from "./components/Toolbar";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { KanbanView } from "./components/KanbanView";
-import { ListView } from "./components/ListView";
-import { CalendarView } from "./components/CalendarView";
-import { CatchupView } from "./components/CatchupView";
-import { TaskModal } from "./components/TaskModal";
-import { AgentView } from "./components/AgentView";
-import { InsightsView } from "./components/InsightsView";
-import { AssignedInboxModal } from "./components/AssignedInboxModal";
-import { ClickUpSettings } from "./components/ClickUpSettings";
-import { ClickUpSyncPage } from "./components/ClickUpSyncPage";
+import { TasksSkeleton, ViewFallback } from "./components/Skeletons";
 import { ThemedBackground } from "./components/ThemedBackground";
-import { Loader2, ClipboardList } from "lucide-react";
-import { isSuperUrgent } from "./lib/utils";
+import { SEARCH_INPUT_ID, Toolbar } from "./components/Toolbar";
+import { cn, isSuperUrgent } from "./lib/utils";
+
+// Todo lo que no es el tablero se descarga aparte: el arranque no paga los
+// gráficos de Insights ni los modales de ClickUp.
+const loadTaskModal = () => import("./components/TaskModal");
+const TaskModal = lazy(() => loadTaskModal().then((m) => ({ default: m.TaskModal })));
+const LoginScreen = lazy(() =>
+  import("./components/LoginScreen").then((m) => ({ default: m.LoginScreen })),
+);
+const ListView = lazy(() =>
+  import("./components/ListView").then((m) => ({ default: m.ListView })),
+);
+const CalendarView = lazy(() =>
+  import("./components/CalendarView").then((m) => ({ default: m.CalendarView })),
+);
+const CatchupView = lazy(() =>
+  import("./components/CatchupView").then((m) => ({ default: m.CatchupView })),
+);
+const InsightsView = lazy(() =>
+  import("./components/InsightsView").then((m) => ({ default: m.InsightsView })),
+);
+const AgentView = lazy(() =>
+  import("./components/AgentView").then((m) => ({ default: m.AgentView })),
+);
+const AssignedInboxModal = lazy(() =>
+  import("./components/AssignedInboxModal").then((m) => ({ default: m.AssignedInboxModal })),
+);
+const ClickUpSettings = lazy(() =>
+  import("./components/ClickUpSettings").then((m) => ({ default: m.ClickUpSettings })),
+);
+const ClickUpSyncPage = lazy(() =>
+  import("./components/ClickUpSyncPage").then((m) => ({ default: m.ClickUpSyncPage })),
+);
+
+/** Referencias fijas para "todavía no hay datos" (un `[]` nuevo rompería memo). */
+const NO_TASKS: Doc<"tasks">[] = [];
+const NO_AREAS: string[] = [];
+
+/** true desde la primera vez que `open` lo fue: monta tarde, conserva estado. */
+function useOnceOpen(open: boolean): boolean {
+  const seen = useRef(false);
+  if (open) seen.current = true;
+  return seen.current;
+}
 
 export default function App() {
   return (
@@ -37,17 +82,23 @@ function AppShell() {
   const { isLoading, isAuthenticated, signIn, signOut } = useAuth();
   const { theme, setTheme } = useTheme();
 
+  const splash = (
+    <div className="flex min-h-screen items-center justify-center">
+      <Loader2 className="h-8 w-8 animate-spin text-accent" />
+    </div>
+  );
+
   return (
     <>
       {/* Fondo animado sutil, cambia con el tema */}
       <ThemedBackground theme={theme} />
 
       {isLoading ? (
-        <div className="flex min-h-screen items-center justify-center">
-          <Loader2 className="h-8 w-8 animate-spin text-accent" />
-        </div>
+        splash
       ) : !isAuthenticated ? (
-        <LoginScreen signIn={signIn} />
+        <Suspense fallback={splash}>
+          <LoginScreen signIn={signIn} />
+        </Suspense>
       ) : (
         <Dashboard
           theme={theme}
@@ -70,16 +121,21 @@ function Dashboard({
   onLogout: () => void;
 }) {
   const { token } = useAuth();
-  const tasks = useQuery(api.tasks.list, token ? { sessionToken: token } : "skip") ?? [];
+  const loaded = useStableDocs(
+    useQuery(api.tasks.list, token ? { sessionToken: token } : "skip"),
+  );
+  const tasks = loaded ?? NO_TASKS;
   const clickupState = useQuery(
     api.settings.getClickupState,
     token ? { sessionToken: token } : "skip",
   );
-  const hiddenAreas = clickupState?.hiddenAreas ?? [];
+  const hiddenAreas = clickupState?.hiddenAreas ?? NO_AREAS;
 
   // Estado UI
-  const [view, setView] = useState<ViewMode>("kanban");
+  const [view, setView] = useView();
   const [search, setSearch] = useState("");
+  // El campo responde al instante; el tablero se actualiza apenas puede.
+  const query = useDeferredValue(search);
   const [areaFilter, setAreaFilter] = useState<Area | "all">("all");
   const [statusFilter, setStatusFilter] = useState<Status | "all">("all");
   const [modalOpen, setModalOpen] = useState(false);
@@ -93,9 +149,19 @@ function Dashboard({
     area?: Area;
   }>({});
 
+  const taskModalReady = useOnceOpen(modalOpen);
+  const settingsReady = useOnceOpen(settingsOpen);
+  const inboxReady = useOnceOpen(assignedInboxOpen);
+
+  // Con el tablero ya pintado, traer el modal: el primer clic no espera la red.
+  useEffect(() => {
+    const id = window.setTimeout(() => void loadTaskModal().catch(() => {}), 1500);
+    return () => window.clearTimeout(id);
+  }, []);
+
   // Filtrado (incluye ocultar áreas marcadas como ocultas — solo visualización)
   const filteredTasks = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = query.trim().toLowerCase();
     const hiddenSet = new Set(hiddenAreas);
     return tasks.filter((t) => {
       // Capa "súper urgente": no conversa con los filtros. Da lo mismo la
@@ -111,29 +177,74 @@ function Dashboard({
       }
       return true;
     });
-  }, [tasks, search, areaFilter, statusFilter, hiddenAreas]);
+  }, [tasks, query, areaFilter, statusFilter, hiddenAreas]);
 
-  const pendingCount = tasks.filter(
-    (t) => t.status !== "completado" && !hiddenAreas.includes(t.area),
-  ).length;
+  const pendingCount = useMemo(
+    () =>
+      tasks.filter(
+        (t) => t.status !== "completado" && !hiddenAreas.includes(t.area),
+      ).length,
+    [tasks, hiddenAreas],
+  );
 
-  function openNew(status?: Status, area?: Area) {
+  // Estables: las tarjetas memorizadas dependen de que no cambien.
+  const openNew = useCallback((status?: Status, area?: Area) => {
     setEditingTask(null);
     setNewDefaults({ status, area });
     setModalOpen(true);
-  }
-  function openEdit(task: Doc<"tasks">) {
+  }, []);
+  const openEdit = useCallback((task: Doc<"tasks">) => {
     setEditingTask(task);
     setNewDefaults({});
     setModalOpen(true);
-  }
+  }, []);
+  const newInArea = useCallback((area: Area) => openNew(undefined, area), [openNew]);
+  const clearFilters = useCallback(() => {
+    setSearch("");
+    setAreaFilter("all");
+    setStatusFilter("all");
+  }, []);
+
+  useShortcuts(
+    (key) => {
+      if (key === "/") {
+        const el = document.getElementById(SEARCH_INPUT_ID);
+        el?.focus();
+        return !!el;
+      }
+      if (key === "n") {
+        openNew();
+        return true;
+      }
+      const target = VIEW_MODES[Number(key) - 1];
+      if (target) setView(target);
+      return !!target;
+    },
+    page === "board" && !modalOpen && !settingsOpen && !assignedInboxOpen,
+  );
 
   // Banner offline: gate móvil — en desktop no se muestra nunca.
   const online = useOnlineStatus();
   const isMobileLike = useIsMobileLike();
 
+  const isBoard = view === "kanban";
+  const usesTasks = isBoard || view === "list" || view === "calendar";
+  const isFiltering =
+    query.trim() !== "" || areaFilter !== "all" || statusFilter !== "all";
+
   return (
-    <div className={page === "clickup-sync" ? "flex h-screen flex-col overflow-hidden" : "min-h-screen"}>
+    <div
+      className={cn(
+        page === "clickup-sync"
+          ? "flex h-screen flex-col overflow-hidden"
+          : "min-h-screen",
+        // Tablero en escritorio: ocupa justo la pantalla y scrollea cada
+        // columna, así los encabezados quedan siempre a la vista.
+        page === "board" &&
+          isBoard &&
+          "sm:flex sm:h-dvh sm:min-h-0 sm:flex-col sm:overflow-hidden",
+      )}
+    >
       {/* Banner offline — SOLO teléfono (la web de escritorio no cambia). */}
       {!online && isMobileLike && (
         <div
@@ -146,13 +257,19 @@ function Dashboard({
       )}
       <Toolbar
         view={view}
-        onViewChange={setView}
+        onViewChange={(v) => {
+          setPage("board");
+          setView(v);
+        }}
+        showFilters={page === "board" && usesTasks}
         search={search}
         onSearchChange={setSearch}
         areaFilter={areaFilter}
         onAreaFilterChange={setAreaFilter}
         statusFilter={statusFilter}
         onStatusFilterChange={setStatusFilter}
+        isFiltering={isFiltering}
+        onClearFilters={clearFilters}
         onNewTask={() => openNew()}
         theme={theme}
         onThemeChange={onThemeChange}
@@ -164,95 +281,128 @@ function Dashboard({
         onOpenAssignedInbox={() => setAssignedInboxOpen(true)}
       />
 
-      <AssignedInboxModal
-        open={assignedInboxOpen}
-        onClose={() => setAssignedInboxOpen(false)}
-      />
-
       {page === "clickup-sync" ? (
-        <ClickUpSyncPage onBack={() => setPage("board")} />
+        <Suspense fallback={<ViewFallback />}>
+          <ClickUpSyncPage onBack={() => setPage("board")} />
+        </Suspense>
       ) : (
-      <main className="mx-auto max-w-[1600px] px-2.5 py-3 sm:px-6 sm:py-4 lg:px-8">
-        <AnimatePresence mode="wait">
-          <motion.div
-            key={view}
-            initial={{ opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -6 }}
-            transition={{ duration: 0.18, ease: "easeOut" }}
-          >
-            {view === "kanban" ? (
-              <KanbanView
-                tasks={filteredTasks}
-                onEditTask={openEdit}
-                onNewTask={(status) => openNew(status)}
-              />
-            ) : view === "list" ? (
-              <ListView
-                tasks={filteredTasks}
-                onEditTask={openEdit}
-                onNewTask={(area) => openNew(undefined, area)}
-              />
-            ) : view === "calendar" ? (
-              <CalendarView tasks={filteredTasks} onEditTask={openEdit} />
-            ) : view === "agente" ? (
-              // Centro de mando de la delegación (solo web): consulta su propia
-              // data (agentOverview) y no conversa con los filtros del tablero.
-              <AgentView />
-            ) : view === "insights" ? (
-              // Dashboard de análisis global: trae su propio dataset (todas
-              // las áreas + events + imprevistos + corridas) y tiene filtros
-              // propios de período/área independientes de los del tablero.
-              <InsightsView />
-            ) : (
-              // El catch-up NO recibe `filteredTasks`: su ventana temporal y su
-              // alcance de área los define él mismo. Filtrar el tablero por
-              // "urgente" no debería mutilar el resumen que le presentás a tu
-              // jefatura. Recibe la lista completa solo para poder abrir el
-              // modal de edición desde sus filas.
-              <CatchupView tasks={tasks} onEditTask={openEdit} />
-            )}
-          </motion.div>
-        </AnimatePresence>
-
-        {/* Estado vacío (no aplica al catch-up ni a la vista agente) */}
-        {filteredTasks.length === 0 &&
-          view !== "catchup" &&
-          view !== "agente" &&
-          view !== "insights" && (
-          <motion.div
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="mt-20 text-center"
-          >
-            <ClipboardList className="mx-auto mb-3 h-10 w-10 text-faint" />
-            <p className="text-lg font-medium text-mute">
-              {tasks.length === 0
-                ? "Aún no hay tareas"
-                : "Sin resultados para los filtros"}
-            </p>
-            <button onClick={() => openNew()} className="btn-primary mt-4">
-              Crear tu primera tarea
-            </button>
-          </motion.div>
-        )}
-      </main>
+        <main
+          className={cn(
+            "mx-auto w-full max-w-[1600px] px-2.5 pb-[calc(5rem+env(safe-area-inset-bottom))] pt-3 sm:px-6 sm:pb-6 lg:px-8",
+            isBoard && "sm:flex sm:min-h-0 sm:flex-1 sm:flex-col sm:pb-3",
+          )}
+        >
+          <ErrorBoundary resetKey={view}>
+            <Suspense fallback={<ViewFallback />}>
+              {usesTasks && !loaded ? (
+                <TasksSkeleton view={view} />
+              ) : (
+                <div
+                  key={view}
+                  className={cn(
+                    "animate-fade-in",
+                    isBoard && "sm:flex sm:min-h-0 sm:flex-1 sm:flex-col",
+                  )}
+                >
+                  {usesTasks && filteredTasks.length === 0 && (
+                    <EmptyState
+                      filtered={tasks.length > 0 && isFiltering}
+                      onClear={clearFilters}
+                      onNew={() => openNew()}
+                    />
+                  )}
+                  {view === "kanban" ? (
+                    <KanbanView
+                      tasks={filteredTasks}
+                      allTasks={tasks}
+                      onEditTask={openEdit}
+                      onNewTask={openNew}
+                    />
+                  ) : view === "list" ? (
+                    filteredTasks.length > 0 && (
+                      <ListView
+                        tasks={filteredTasks}
+                        hiddenAreas={hiddenAreas}
+                        hideEmpty={isFiltering}
+                        onEditTask={openEdit}
+                        onNewTask={newInArea}
+                      />
+                    )
+                  ) : view === "calendar" ? (
+                    <CalendarView tasks={filteredTasks} onEditTask={openEdit} />
+                  ) : view === "agente" ? (
+                    // Centro de mando de la delegación (solo web): consulta su
+                    // propia data (agentOverview) y no conversa con los filtros.
+                    <AgentView />
+                  ) : view === "insights" ? (
+                    // Dashboard de análisis global: trae su propio dataset y
+                    // filtros propios, independientes de los del tablero.
+                    <InsightsView />
+                  ) : (
+                    // El catch-up NO recibe `filteredTasks`: su ventana temporal
+                    // y su alcance de área los define él mismo. Recibe la lista
+                    // completa solo para poder abrir el modal desde sus filas.
+                    <CatchupView tasks={tasks} onEditTask={openEdit} />
+                  )}
+                </div>
+              )}
+            </Suspense>
+          </ErrorBoundary>
+        </main>
       )}
 
-      <TaskModal
-        task={editingTask}
-        open={modalOpen}
-        onClose={() => setModalOpen(false)}
-        defaultStatus={newDefaults.status}
-        defaultArea={newDefaults.area}
-        hiddenAreas={hiddenAreas}
-      />
+      <Suspense fallback={null}>
+        {inboxReady && (
+          <AssignedInboxModal
+            open={assignedInboxOpen}
+            onClose={() => setAssignedInboxOpen(false)}
+          />
+        )}
+        {taskModalReady && (
+          <TaskModal
+            task={editingTask}
+            open={modalOpen}
+            onClose={() => setModalOpen(false)}
+            defaultStatus={newDefaults.status}
+            defaultArea={newDefaults.area}
+            hiddenAreas={hiddenAreas}
+          />
+        )}
+        {settingsReady && (
+          <ClickUpSettings
+            open={settingsOpen}
+            onClose={() => setSettingsOpen(false)}
+            onGoToSync={() => setPage("clickup-sync")}
+          />
+        )}
+      </Suspense>
+    </div>
+  );
+}
 
-      <ClickUpSettings
-        open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
-        onGoToSync={() => setPage("clickup-sync")}
-      />
+/** Sin tareas que mostrar: distingue "filtraste de más" de "no hay nada". */
+function EmptyState({
+  filtered,
+  onClear,
+  onNew,
+}: {
+  filtered: boolean;
+  onClear: () => void;
+  onNew: () => void;
+}) {
+  const Icon = filtered ? SearchX : ClipboardList;
+  return (
+    <div className="mx-auto my-6 max-w-sm text-center">
+      <Icon className="mx-auto mb-2 h-8 w-8 text-faint" />
+      <p className="font-medium text-ink">
+        {filtered ? "Ninguna tarea coincide con los filtros" : "Aún no hay tareas"}
+      </p>
+      <button
+        onClick={filtered ? onClear : onNew}
+        className={cn("mt-3", filtered ? "btn-secondary" : "btn-primary")}
+      >
+        {filtered ? "Limpiar filtros" : "Crear tu primera tarea"}
+      </button>
     </div>
   );
 }

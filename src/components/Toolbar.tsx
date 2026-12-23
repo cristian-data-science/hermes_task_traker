@@ -1,6 +1,4 @@
-import type { CSSProperties } from "react";
-import { usePwaInstall } from "../hooks/usePwaInstall";
-import { motion } from "framer-motion";
+import type { ComponentType, CSSProperties, ReactNode } from "react";
 import {
   LayoutGrid,
   List as ListIcon,
@@ -15,35 +13,54 @@ import {
   Download,
   Sparkles,
   ChartColumn,
+  Check,
+  Menu,
+  type LucideProps,
 } from "lucide-react";
+import { usePwaInstall } from "../hooks/usePwaInstall";
+import { VIEW_MODES, type ViewMode } from "../hooks/useView";
 import {
   AREAS,
-  STATUSES,
+  KANBAN_COLUMNS,
   AREA_META,
   STATUS_META,
   type Area,
   type Status,
 } from "../lib/constants";
 import { THEMES, THEME_META, type ThemeId } from "../hooks/useTheme";
-import { cn, AGENT_UI_ENABLED } from "../lib/utils";
+import { cn } from "../lib/utils";
+import { Popover, PopoverItem, PopoverLabel } from "./Popover";
 
-export type ViewMode =
-  | "kanban"
-  | "list"
-  | "calendar"
-  | "catchup"
-  | "agente"
-  | "insights";
+/** Id del buscador (el atajo "/" lo enfoca). */
+export const SEARCH_INPUT_ID = "buscar-tareas";
+/** Hueco de la fila de filtros donde cada vista pone sus propias opciones. */
+export const VIEW_ACTIONS_ID = "opciones-vista";
+
+const VIEW_META: Record<
+  ViewMode,
+  { label: string; Icon: ComponentType<LucideProps> }
+> = {
+  kanban: { label: "Tablero", Icon: LayoutGrid },
+  list: { label: "Lista", Icon: ListIcon },
+  calendar: { label: "Calendario", Icon: CalendarDays },
+  catchup: { label: "Catch-up", Icon: ClipboardCheck },
+  insights: { label: "Insights", Icon: ChartColumn },
+  agente: { label: "Agente", Icon: Sparkles },
+};
 
 interface ToolbarProps {
   view: ViewMode;
   onViewChange: (v: ViewMode) => void;
+  /** Buscador y filtros: solo en las vistas donde de verdad filtran. */
+  showFilters: boolean;
   search: string;
   onSearchChange: (s: string) => void;
   areaFilter: Area | "all";
   onAreaFilterChange: (a: Area | "all") => void;
   statusFilter: Status | "all";
   onStatusFilterChange: (s: Status | "all") => void;
+  isFiltering: boolean;
+  onClearFilters: () => void;
   onNewTask: () => void;
   theme: ThemeId;
   onThemeChange: (t: ThemeId) => void;
@@ -80,319 +97,273 @@ export function BrandMark({ className }: { className?: string }) {
   );
 }
 
-export function Toolbar({
-  view,
-  onViewChange,
-  search,
-  onSearchChange,
-  areaFilter,
-  onAreaFilterChange,
-  statusFilter,
-  onStatusFilterChange,
-  onNewTask,
-  theme,
-  onThemeChange,
-  onLogout,
-  totalCount,
-  pendingCount,
-  hiddenAreas,
-  onOpenSettings,
-  onOpenAssignedInbox,
-}: ToolbarProps) {
-  // PWA: prompt de instalación — el hook ya filtra desktop (pointer coarse),
-  // así que en escritorio este botón no existe y la web queda intacta.
+const iconButton =
+  "grid h-9 w-9 shrink-0 place-items-center rounded-el text-mute transition-colors hover:bg-panel2 hover:text-ink";
+
+/**
+ * Cabecera: una fila para moverse y actuar, otra para filtrar. En el teléfono
+ * las vistas bajan a una barra inferior, al alcance del pulgar.
+ */
+export function Toolbar(props: ToolbarProps) {
+  const { view, onViewChange, showFilters, hiddenAreas } = props;
+  // El hook ya filtra desktop (pointer coarse): en escritorio no aparece.
   const { canInstall, install } = usePwaInstall();
+
   return (
-    <header
-      className="sticky top-0 z-30 border-b border-line backdrop-blur-lg"
-      style={{ background: "color-mix(in srgb, var(--surface) 86%, transparent)" }}
-    >
-      <div className="mx-auto max-w-[1600px] px-3 py-2.5 sm:px-6 sm:py-3 lg:px-8">
-        {/* Fila 1: branding + acciones. En teléfonos angostos la fila scrollea
-            horizontal contenida (mismo patrón que los chips): el body nunca
-            desborda y desktop no cambia (≥sm hay espacio de sobra). */}
-        <div className="no-scrollbar flex items-center gap-2 overflow-x-auto sm:gap-3">
-          <div className="flex min-w-0 shrink-0 items-center gap-2">
-            <BrandMark />
-            <div className="hidden md:block">
-              <h1 className="font-display text-sm font-bold uppercase leading-tight tracking-wide text-ink">
-                Cris Agent <span className="text-accent">Task</span>
-              </h1>
-              <p className="text-[11px] leading-tight text-mute">
-                {pendingCount} activas · {totalCount} total
-              </p>
+    <>
+      <header className="sticky top-0 z-30 shrink-0 border-b border-line bg-panel/95">
+        <div className="mx-auto max-w-[1600px] px-2.5 py-2 sm:px-6 lg:px-8">
+          {/* Fila 1: marca · vistas · buscador · acciones */}
+          <div className="flex items-center gap-2 sm:gap-3">
+            <div className="flex shrink-0 items-center gap-2.5">
+              <BrandMark />
+              <div className="hidden xl:block">
+                <h1 className="font-display text-sm font-bold leading-tight text-ink">
+                  Cris Agent <span className="text-accent">Task</span>
+                </h1>
+                <p className="text-[11px] leading-tight text-mute">
+                  {props.pendingCount} activas · {props.totalCount} total
+                </p>
+              </div>
+            </div>
+
+            <nav aria-label="Vistas" className="hidden items-center gap-0.5 sm:flex">
+              {VIEW_MODES.map((v, i) => {
+                const { label, Icon } = VIEW_META[v];
+                const active = view === v;
+                return (
+                  <button
+                    key={v}
+                    onClick={() => onViewChange(v)}
+                    aria-label={label}
+                    aria-pressed={active}
+                    title={`${label} (${i + 1})`}
+                    className={cn(
+                      "flex h-9 items-center gap-1.5 rounded-el px-2.5 text-[13px] font-medium transition-colors",
+                      active
+                        ? "bg-accent/15 text-ink"
+                        : "text-mute hover:bg-panel2 hover:text-ink",
+                    )}
+                  >
+                    <Icon className={cn("h-4 w-4", active && "text-accent")} />
+                    <span className="hidden lg:inline">{label}</span>
+                  </button>
+                );
+              })}
+            </nav>
+
+            {showFilters ? (
+              <SearchField value={props.search} onChange={props.onSearchChange} />
+            ) : (
+              <span className="flex-1" />
+            )}
+
+            <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
+              <button
+                onClick={props.onOpenAssignedInbox}
+                className={iconButton}
+                title="Asignadas a mí en ClickUp sin trackear"
+                aria-label="Asignadas a mí en ClickUp sin trackear"
+              >
+                <Inbox className="h-[18px] w-[18px]" />
+              </button>
+
+              <Popover
+                label="Menú"
+                trigger={<Menu className="h-[18px] w-[18px]" />}
+                triggerClassName={(open) =>
+                  cn(iconButton, open && "bg-panel2 text-ink")
+                }
+              >
+                {(close) => (
+                  <>
+                    <PopoverLabel>Tema</PopoverLabel>
+                    {THEMES.map((t) => {
+                      const { label, Icon } = THEME_META[t];
+                      const active = props.theme === t;
+                      return (
+                        <PopoverItem
+                          key={t}
+                          active={active}
+                          aria-pressed={active}
+                          onClick={() => props.onThemeChange(t)}
+                          icon={<Icon className="h-4 w-4 shrink-0 text-mute" />}
+                          aside={active && <Check className="h-4 w-4 text-accent" />}
+                        >
+                          {label}
+                        </PopoverItem>
+                      );
+                    })}
+                    <div className="my-1.5 border-t border-line" />
+                    {canInstall && (
+                      <PopoverItem
+                        onClick={() => {
+                          close();
+                          void install();
+                        }}
+                        icon={<Download className="h-4 w-4 shrink-0 text-mute" />}
+                      >
+                        Instalar app
+                      </PopoverItem>
+                    )}
+                    <PopoverItem
+                      onClick={() => {
+                        close();
+                        props.onOpenSettings();
+                      }}
+                      icon={<Settings className="h-4 w-4 shrink-0 text-mute" />}
+                    >
+                      Configuración
+                    </PopoverItem>
+                    <PopoverItem
+                      danger
+                      onClick={props.onLogout}
+                      icon={<LogOut className="h-4 w-4 shrink-0 text-mute" />}
+                    >
+                      Cerrar sesión
+                    </PopoverItem>
+                    <p className="mt-1.5 hidden border-t border-line px-2 pb-0.5 pt-2 text-[11px] leading-relaxed text-faint sm:block">
+                      Atajos: <b>N</b> nueva · <b>/</b> buscar · <b>1</b> a{" "}
+                      <b>{VIEW_MODES.length}</b> vistas
+                    </p>
+                  </>
+                )}
+              </Popover>
+
+              <button
+                onClick={props.onNewTask}
+                className="btn-primary ml-1 h-9 px-2.5 sm:px-3.5"
+                title="Nueva tarea (N)"
+                aria-label="Nueva tarea"
+              >
+                <Plus className="h-4 w-4" />
+                <span className="hidden sm:inline">Nueva</span>
+              </button>
             </div>
           </div>
 
-          {/* Buscador (desktop) */}
-          <div className="relative hidden max-w-md flex-1 sm:block">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-faint" />
-            <input
-              value={search}
-              onChange={(e) => onSearchChange(e.target.value)}
-              placeholder="Buscar tareas…"
-              className="input pl-9 pr-8"
-            />
-            {search && (
-              <button
-                type="button"
-                onClick={() => onSearchChange("")}
-                aria-label="Limpiar búsqueda"
-                className="absolute right-2 top-1/2 grid h-5 w-5 -translate-y-1/2 place-items-center rounded-full text-faint transition-colors hover:bg-panel2 hover:text-ink"
+          {/* Fila 2: filtros (scroll contenido) + opciones de la vista */}
+          {showFilters && (
+            <div className="mt-2 flex items-center gap-2">
+              <div
+                role="group"
+                aria-label="Filtros"
+                className="no-scrollbar flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto py-0.5"
               >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
-
-          <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-1.5">
-            {canInstall && (
-              <button
-                onClick={() => void install()}
-                title="Instalar app en este dispositivo"
-                aria-label="Instalar app"
-                className="btn-ghost p-2 text-mute hover:text-accent"
-              >
-                <Download className="h-4 w-4" />
-              </button>
-            )}
-            {/* Conmutador vista */}
-            <div className="flex rounded-el border-el border-line bg-panel2 p-0.5">
-              <ViewButton
-                active={view === "kanban"}
-                onClick={() => onViewChange("kanban")}
-                icon={<LayoutGrid className="h-4 w-4" />}
-                label="Tablero"
-              />
-              <ViewButton
-                active={view === "list"}
-                onClick={() => onViewChange("list")}
-                icon={<ListIcon className="h-4 w-4" />}
-                label="Lista"
-              />
-              <ViewButton
-                active={view === "calendar"}
-                onClick={() => onViewChange("calendar")}
-                icon={<CalendarDays className="h-4 w-4" />}
-                label="Calendario"
-              />
-              <ViewButton
-                active={view === "catchup"}
-                onClick={() => onViewChange("catchup")}
-                icon={<ClipboardCheck className="h-4 w-4" />}
-                label="Catch-up"
-              />
-              <ViewButton
-                active={view === "insights"}
-                onClick={() => onViewChange("insights")}
-                icon={<ChartColumn className="h-4 w-4" />}
-                label="Insights"
-              />
-              {/* Centro de mando del agente (solo web). */}
-              {AGENT_UI_ENABLED && (
-                <ViewButton
-                  active={view === "agente"}
-                  onClick={() => onViewChange("agente")}
-                  icon={<Sparkles className="h-4 w-4" />}
-                  label="Agente"
-                />
-              )}
+                {AREAS.filter((a) => !hiddenAreas.includes(a)).map((a) => {
+                  const { label, Icon, tone } = AREA_META[a];
+                  const active = props.areaFilter === a;
+                  return (
+                    <FilterChip
+                      key={a}
+                      active={active}
+                      tone={tone}
+                      onClick={() => props.onAreaFilterChange(active ? "all" : a)}
+                    >
+                      <Icon className="h-3.5 w-3.5" />
+                      {label}
+                    </FilterChip>
+                  );
+                })}
+                <span className="mx-1 h-4 w-px shrink-0 bg-line" />
+                {KANBAN_COLUMNS.map((s) => {
+                  const { label, Icon, tone } = STATUS_META[s];
+                  const active = props.statusFilter === s;
+                  return (
+                    <FilterChip
+                      key={s}
+                      active={active}
+                      tone={tone}
+                      onClick={() => props.onStatusFilterChange(active ? "all" : s)}
+                    >
+                      <Icon className="h-3.5 w-3.5" />
+                      {label}
+                    </FilterChip>
+                  );
+                })}
+                {props.isFiltering && (
+                  <button
+                    onClick={props.onClearFilters}
+                    className="inline-flex shrink-0 items-center gap-1 px-1.5 py-1 text-xs font-semibold text-accent hover:underline"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    Limpiar
+                  </button>
+                )}
+              </div>
+              <div id={VIEW_ACTIONS_ID} className="flex shrink-0 items-center gap-1.5" />
             </div>
-
-            {/* Selector de tema (4 temas) */}
-            <ThemeSwitcher theme={theme} onThemeChange={onThemeChange} />
-
-            <button
-              onClick={onOpenAssignedInbox}
-              className="btn-ghost p-2 hover:text-accent"
-              title="Asignadas a mí en ClickUp sin trackear"
-              aria-label="Asignadas a mí en ClickUp sin trackear"
-            >
-              <Inbox className="h-4 w-4" />
-            </button>
-
-            <button
-              onClick={onOpenSettings}
-              className="btn-ghost p-2 hover:text-accent"
-              title="Configuración"
-              aria-label="Configuración"
-            >
-              <Settings className="h-4 w-4" />
-            </button>
-
-            <button
-              onClick={onNewTask}
-              className="btn-primary px-2.5 py-2 sm:px-3.5 sm:py-0"
-              title="Nueva tarea"
-            >
-              <Plus className="h-4 w-4" />
-              <span className="hidden sm:inline">Nueva</span>
-            </button>
-
-            <button
-              onClick={onLogout}
-              className="btn-ghost hidden p-2 hover:text-danger sm:inline-flex"
-              title="Cerrar sesión"
-            >
-              <LogOut className="h-4 w-4" />
-            </button>
-          </div>
-        </div>
-
-        {/* Fila 2 (solo móvil): buscador full-width */}
-        <div className="relative mt-2 sm:hidden">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-faint" />
-          <input
-            value={search}
-            onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="Buscar tareas…"
-            className="input pl-9 pr-8"
-          />
-          {search && (
-            <button
-              type="button"
-              onClick={() => onSearchChange("")}
-              aria-label="Limpiar búsqueda"
-              className="absolute right-2 top-1/2 grid h-5 w-5 -translate-y-1/2 place-items-center rounded-full text-faint transition-colors hover:bg-panel2 hover:text-ink"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
           )}
         </div>
+      </header>
 
-        {/* Fila 3: filtros con scroll horizontal en móvil */}
-        <div className="no-scrollbar -mx-3 mt-2.5 flex items-center gap-1.5 overflow-x-auto px-3 pb-0.5 sm:mx-0 sm:flex-wrap sm:px-0">
-          <FilterChip
-            active={areaFilter === "all"}
-            onClick={() => onAreaFilterChange("all")}
-          >
-            Todas las áreas
-          </FilterChip>
-          {AREAS.filter((a) => !hiddenAreas.includes(a)).map((a) => {
-            const meta = AREA_META[a];
-            return (
-              <FilterChip
-                key={a}
-                active={areaFilter === a}
-                onClick={() => onAreaFilterChange(a)}
-                tone={meta.tone}
-              >
-                <meta.Icon className="h-3.5 w-3.5" />
-                {meta.label}
-              </FilterChip>
-            );
-          })}
-
-          <span className="mx-1 h-4 w-px shrink-0 bg-line" />
-
-          <FilterChip
-            active={statusFilter === "all"}
-            onClick={() => onStatusFilterChange("all")}
-          >
-            Todos los estados
-          </FilterChip>
-          {STATUSES.map((s) => {
-            const meta = STATUS_META[s];
-            return (
-              <FilterChip
-                key={s}
-                active={statusFilter === s}
-                onClick={() => onStatusFilterChange(s)}
-                tone={meta.tone}
-              >
-                <meta.Icon className="h-3.5 w-3.5" />
-                {meta.label}
-              </FilterChip>
-            );
-          })}
-
-          {/* Accesos rápidos en móvil al final de los chips */}
-          <button
-            onClick={onLogout}
-            className="chip shrink-0 sm:hidden"
-            title="Cerrar sesión"
-          >
-            <LogOut className="h-3.5 w-3.5" />
-            Salir
-          </button>
-        </div>
-      </div>
-    </header>
+      {/* Vistas en el teléfono: barra inferior */}
+      <nav
+        aria-label="Vistas"
+        className="fixed inset-x-0 bottom-0 z-30 flex border-t border-line bg-panel pb-[env(safe-area-inset-bottom)] sm:hidden"
+      >
+        {VIEW_MODES.map((v) => {
+          const { label, Icon } = VIEW_META[v];
+          const active = view === v;
+          return (
+            <button
+              key={v}
+              onClick={() => onViewChange(v)}
+              aria-label={label}
+              aria-pressed={active}
+              className={cn(
+                "flex min-w-0 flex-1 flex-col items-center gap-1 py-2 text-[10px] font-medium",
+                active ? "text-accent" : "text-mute",
+              )}
+            >
+              <Icon className="h-5 w-5" />
+              <span className="max-w-full truncate">{label}</span>
+            </button>
+          );
+        })}
+      </nav>
+    </>
   );
 }
 
-/** Selector segmentado de los 4 temas. */
-function ThemeSwitcher({
-  theme,
-  onThemeChange,
+function SearchField({
+  value,
+  onChange,
 }: {
-  theme: ThemeId;
-  onThemeChange: (t: ThemeId) => void;
+  value: string;
+  onChange: (s: string) => void;
 }) {
   return (
-    <div className="flex rounded-el border-el border-line bg-panel2 p-0.5">
-      {THEMES.map((t) => {
-        const meta = THEME_META[t];
-        const active = theme === t;
-        return (
-          <button
-            key={t}
-            onClick={() => onThemeChange(t)}
-            title={`Tema ${meta.label}`}
-            aria-pressed={active}
-            className={cn(
-              "relative rounded-el p-1.5 transition-colors",
-              active ? "text-acfg" : "text-mute hover:text-ink",
-            )}
-          >
-            {active && (
-              <motion.span
-                layoutId="theme-pill"
-                className="absolute inset-0 rounded-el bg-accent"
-                transition={{ type: "spring", stiffness: 400, damping: 32 }}
-              />
-            )}
-            <meta.Icon className="relative h-4 w-4" />
-          </button>
-        );
-      })}
+    <div className="relative min-w-0 flex-1 sm:ml-auto sm:max-w-xs">
+      <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-faint" />
+      <input
+        id={SEARCH_INPUT_ID}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key !== "Escape") return;
+          onChange("");
+          e.currentTarget.blur();
+        }}
+        placeholder="Buscar tareas…"
+        aria-label="Buscar tareas"
+        className="input h-9 pl-9 pr-8"
+      />
+      {value ? (
+        <button
+          type="button"
+          onClick={() => onChange("")}
+          aria-label="Limpiar búsqueda"
+          className="absolute right-2 top-1/2 grid h-6 w-6 -translate-y-1/2 place-items-center rounded-full text-faint transition-colors hover:bg-panel2 hover:text-ink"
+        >
+          <X className="h-3.5 w-3.5" />
+        </button>
+      ) : (
+        <kbd className="pointer-events-none absolute right-2.5 top-1/2 hidden -translate-y-1/2 rounded border border-line px-1.5 text-[11px] text-faint lg:block">
+          /
+        </kbd>
+      )}
     </div>
-  );
-}
-
-function ViewButton({
-  active,
-  onClick,
-  icon,
-  label,
-}: {
-  active: boolean;
-  onClick: () => void;
-  icon: React.ReactNode;
-  label: string;
-}) {
-  return (
-    <button
-      onClick={onClick}
-      aria-label={label}
-      aria-pressed={active}
-      className={cn(
-        "relative flex items-center gap-1.5 rounded-el px-2.5 py-2 text-xs font-semibold transition-colors sm:py-1.5",
-        active ? "text-ink" : "text-mute hover:text-ink",
-      )}
-    >
-      {active && (
-        <motion.span
-          layoutId="view-pill"
-          className="absolute inset-0 rounded-el bg-panel shadow-el ring-1 ring-line"
-          transition={{ type: "spring", stiffness: 380, damping: 30 }}
-        />
-      )}
-      <span className="relative flex items-center gap-1.5">
-        {icon}
-        <span className="hidden lg:inline">{label}</span>
-      </span>
-    </button>
   );
 }
 
@@ -404,20 +375,20 @@ function FilterChip({
 }: {
   active: boolean;
   onClick: () => void;
-  tone?: string;
-  children: React.ReactNode;
+  tone: string;
+  children: ReactNode;
 }) {
   return (
-    <motion.button
-      whileTap={{ scale: 0.94 }}
+    <button
       onClick={onClick}
-      style={tone ? ({ "--tone": tone } as CSSProperties) : undefined}
+      aria-pressed={active}
+      style={{ "--tone": tone } as CSSProperties}
       className={cn(
         "chip shrink-0",
-        active && (tone ? "tone-chip px-2.5 py-[0.28rem] text-xs" : "chip-active"),
+        active && "tone-chip px-2.5 py-[0.28rem] text-xs",
       )}
     >
       {children}
-    </motion.button>
+    </button>
   );
 }

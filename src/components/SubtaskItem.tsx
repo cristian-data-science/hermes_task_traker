@@ -4,9 +4,13 @@ import { GripVertical, Check, Trash2 } from "lucide-react";
 import type { Doc } from "~/convex/_generated/dataModel";
 import { cn } from "../lib/utils";
 
+/** Lo que la fila necesita: sirve para ítems guardados y para borradores. */
+export type ChecklistItem = Pick<Doc<"subtasks">, "_id" | "title" | "done">;
+
 interface SubtaskItemProps {
-  subtask: Doc<"subtasks">;
-  onToggle: (id: Doc<"subtasks">["_id"]) => void;
+  subtask: ChecklistItem;
+  /** Ausente en una tarea nueva: todavía no hay nada que marcar. */
+  onToggle?: (id: Doc<"subtasks">["_id"]) => void;
   onRemove: (id: Doc<"subtasks">["_id"]) => void;
 }
 
@@ -63,7 +67,7 @@ export function SubtaskItem({ subtask, onToggle, onRemove }: SubtaskItemProps) {
       </button>
 
       {/* Checkbox de completar (agrandado y bien visible) */}
-      <button
+      {onToggle && <button
         type="button"
         onClick={() => onToggle(subtask._id)}
         aria-pressed={subtask.done}
@@ -77,12 +81,12 @@ export function SubtaskItem({ subtask, onToggle, onRemove }: SubtaskItemProps) {
         )}
       >
         {subtask.done && <Check className="h-3 w-3" strokeWidth={3.5} />}
-      </button>
+      </button>}
 
       {/* Título */}
       <span
         className={cn(
-          "min-w-0 flex-1 truncate text-sm",
+          "min-w-0 flex-1 break-words text-sm",
           subtask.done ? "text-faint line-through" : "text-ink",
         )}
       >
@@ -94,7 +98,7 @@ export function SubtaskItem({ subtask, onToggle, onRemove }: SubtaskItemProps) {
         type="button"
         onClick={() => onRemove(subtask._id)}
         className="text-faint transition-colors hover:text-danger"
-        aria-label="Eliminar sub-tarea"
+        aria-label={`Eliminar "${subtask.title}"`}
         title="Eliminar"
       >
         <Trash2 className="h-3.5 w-3.5" />

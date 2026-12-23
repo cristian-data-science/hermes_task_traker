@@ -1,4 +1,12 @@
-import { useMemo, useState, type PointerEvent as ReactPointerEvent } from "react";
+import {
+  lazy,
+  Suspense,
+  useMemo,
+  useState,
+  type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from "react";
 import { useDroppable } from "@dnd-kit/core";
 import { useMutation, useQuery } from "convex/react";
 import toast from "react-hot-toast";
@@ -8,7 +16,6 @@ import {
   CalendarCheck,
   Check,
   ChevronDown,
-  ChevronLeft,
   ChevronUp,
   ExternalLink,
   History,
@@ -25,7 +32,11 @@ import { useAuth } from "../hooks/useAuth";
 import { cn } from "../lib/utils";
 import { CompleteButton } from "./CompleteButton";
 import { StatusDot } from "./Badges";
-import { InsightsDrawer } from "./InsightsDrawer";
+
+// Arrastra la librería de gráficos: se descarga recién al abrirlo.
+const InsightsDrawer = lazy(() =>
+  import("./InsightsDrawer").then((m) => ({ default: m.InsightsDrawer })),
+);
 
 /** Id del droppable del panel (KanbanView lo intercepta en handleDragEnd). */
 export const HOY_PANEL_DROP_ID = "hoy-panel";
@@ -34,7 +45,10 @@ export const HOY_PANEL_DROP_ID = "hoy-panel";
 const STORAGE_KEY = "hoy-panel-collapsed";
 function loadCollapsed(): boolean {
   try {
-    return localStorage.getItem(STORAGE_KEY) === "1";
+    const saved = localStorage.getItem(STORAGE_KEY);
+    // Sin preferencia: abierto en escritorio, plegado en el teléfono (ahí
+    // empujaría el tablero fuera de la primera pantalla).
+    return saved === null ? window.innerWidth < 640 : saved === "1";
   } catch {
     return false;
   }
@@ -76,7 +90,7 @@ interface HoyPanelProps {
  * (alta rápida, no son tareas) y Abiertos de días anteriores (imprevistos
  * que quedaron dando vueltas, visibles hasta cerrarse).
  *
- * Drop: es un droppable del DndContext del Kanban — arrastrás una tarjeta de
+ * Drop: es un droppable del DndContext del Kanban — arrastras una tarjeta de
  * cualquier columna y queda sumada al día SIN tocar su estado (el branch
  * vive en KanbanView.handleDragEnd).
  */
@@ -253,19 +267,26 @@ export function HoyPanel({ tasks, onEditTask }: HoyPanelProps) {
     return next;
   }
 
-  // ===== Rail colapsado =====
+  // ===== Rail colapsado (barra horizontal en el teléfono) =====
   if (collapsed) {
     const total = dayItems.length + imprevistos.length + abiertos.length;
     return (
       <button
+        // Plegado también recibe tarjetas.
+        ref={setNodeRef}
         onClick={toggleCollapsed}
         title="Abrir panel Hoy"
-        className="group flex h-full w-10 shrink-0 flex-col items-center gap-2 rounded-el-lg border-el border-line bg-panel py-3 text-faint shadow-el transition-colors hover:bg-panel2 hover:text-ink"
+        aria-expanded={false}
+        className={cn(
+          "flex w-full shrink-0 items-center gap-2 rounded-el-lg border-el border-line bg-panel px-3 py-2.5 text-mute shadow-el transition-colors hover:bg-panel2 hover:text-ink sm:h-full sm:w-10 sm:flex-col sm:px-0 sm:py-3",
+          isOver && "bg-panel2 text-accent ring-2 ring-accent",
+        )}
       >
-        <CalendarCheck className="h-4 w-4" />
-        <span className="rotate-180 [writing-mode:vertical-rl] text-xs font-medium tracking-wide">
+        <CalendarCheck className="h-4 w-4 text-accent" />
+        <span className="text-sm font-semibold sm:rotate-180 sm:text-xs sm:font-medium sm:[writing-mode:vertical-rl]">
           Hoy · {total}
         </span>
+        <ChevronDown className="ml-auto h-4 w-4 sm:hidden" />
       </button>
     );
   }
@@ -275,11 +296,11 @@ export function HoyPanel({ tasks, onEditTask }: HoyPanelProps) {
   return (
     <div
       ref={setNodeRef}
-      style={{ width: width ?? PANEL_MIN_W }}
+      style={{ "--hoy-w": `${width ?? PANEL_MIN_W}px` } as CSSProperties}
       className={cn(
         // transition-shadow (y no transition-all): el ancho cambia con cada
         // pointermove del resize y animarlo se sentiría gomoso.
-        "relative flex h-full shrink-0 flex-col rounded-el-lg border-el border-line bg-panel shadow-el transition-shadow",
+        "relative flex w-full shrink-0 flex-col rounded-el-lg border-el border-line bg-panel shadow-el transition-shadow sm:h-full sm:w-[var(--hoy-w)]",
         isOver && "ring-2 ring-accent",
       )}
     >
@@ -289,7 +310,7 @@ export function HoyPanel({ tasks, onEditTask }: HoyPanelProps) {
         aria-orientation="vertical"
         aria-label="Ajustar ancho del panel Hoy"
         tabIndex={0}
-        title="Arrastrá para agrandar · doble clic restaura el ancho"
+        title="Arrastra para agrandar · doble clic restaura el ancho"
         onPointerDown={startResize}
         onDoubleClick={() => nudgeWidth(0)}
         onKeyDown={(e) => {
@@ -304,7 +325,7 @@ export function HoyPanel({ tasks, onEditTask }: HoyPanelProps) {
             nudgeWidth(0);
           }
         }}
-        className="group/handle absolute inset-y-0 right-0 z-10 flex w-2 cursor-col-resize touch-none items-center justify-center select-none"
+        className="group/handle absolute inset-y-0 right-0 z-10 hidden w-2 cursor-col-resize sm:flex touch-none items-center justify-center select-none"
       >
         <span className="h-10 w-1 rounded-full bg-line transition-colors group-hover/handle:bg-accent group-focus-visible/handle:bg-accent" />
       </div>
@@ -315,7 +336,7 @@ export function HoyPanel({ tasks, onEditTask }: HoyPanelProps) {
             <CalendarCheck className="h-4 w-4 text-accent" />
             Hoy
           </h3>
-          <p className="truncate text-xs text-faint capitalize">
+          <p className="truncate text-xs text-faint first-letter:uppercase">
             {format(new Date(today), "EEEE d 'de' MMMM", { locale: es })}
           </p>
         </div>
@@ -348,14 +369,14 @@ export function HoyPanel({ tasks, onEditTask }: HoyPanelProps) {
           title="Contraer panel"
           className="rounded-el p-1 text-faint transition-colors hover:bg-panel2 hover:text-ink"
         >
-          <ChevronLeft className="h-4 w-4" />
+          <ChevronUp className="h-4 w-4 sm:-rotate-90" />
         </button>
       </div>
 
-      {/* Hint de drop: solo mientras arrastrás una tarjeta encima */}
+      {/* Hint de drop: solo mientras arrastras una tarjeta encima */}
       {isOver && (
         <div className="border-b border-line bg-panel2 px-3 py-1.5 text-center text-xs font-medium text-accent">
-          Soltá acá para sumar al día
+          Suelta aquí para sumar al día
         </div>
       )}
 
@@ -403,7 +424,7 @@ export function HoyPanel({ tasks, onEditTask }: HoyPanelProps) {
           />
           {dayItems.length === 0 && (
             <p className="px-1 text-xs text-faint">
-              Arrastrá tareas del Kanban o buscálas con la lupa.
+              Arrastra tareas del tablero o búscalas con la lupa.
             </p>
           )}
           <ul className="flex flex-col gap-0.5">
@@ -554,8 +575,12 @@ export function HoyPanel({ tasks, onEditTask }: HoyPanelProps) {
         </p>
       </form>
 
-      {/* Visor de métricas (drawer fijo, vive acá solo por conveniencia). */}
-      <InsightsDrawer open={insightsOpen} onClose={() => setInsightsOpen(false)} tasks={tasks} />
+      {/* Visor de métricas (drawer fijo, vive aquí solo por conveniencia). */}
+      {insightsOpen && (
+        <Suspense fallback={null}>
+          <InsightsDrawer open onClose={() => setInsightsOpen(false)} tasks={tasks} />
+        </Suspense>
+      )}
     </div>
   );
 }
@@ -573,7 +598,16 @@ function SectionHeader({ label, count, hint }: { label: string; count: number; h
   );
 }
 
-/** Flechitas de reorden (hover): reordenar en el panel no toca el Kanban. */
+/**
+ * Acciones de una fila. Con mouse flotan sobre el final del título al pasar
+ * por encima, así no le quitan ancho mientras no se usan; en táctil quedan
+ * siempre a la vista. Ver .row-actions en index.css.
+ */
+function RowActions({ children }: { children: ReactNode }) {
+  return <span className="row-actions">{children}</span>;
+}
+
+/** Flechitas de reorden: reordenar en el panel no toca el Kanban. */
 function MoveButtons({
   idx,
   total,
@@ -584,7 +618,7 @@ function MoveButtons({
   onMove: (dir: -1 | 1) => void;
 }) {
   return (
-    <span className="flex flex-col opacity-0 transition-opacity group-hover:opacity-100">
+    <span className="flex flex-col">
       <button
         onClick={() => onMove(-1)}
         disabled={idx === 0}
@@ -632,7 +666,7 @@ function PlannedRow({
         <button
           onClick={onRemove}
           title="Quitar del día"
-          className="rounded-el p-1 opacity-0 transition-opacity hover:text-danger group-hover:opacity-100"
+          className="reveal rounded-el p-1 hover:text-danger"
         >
           <X className="h-3.5 w-3.5" />
         </button>
@@ -645,7 +679,7 @@ function PlannedRow({
     (task.clickupId ? `https://app.clickup.com/t/${task.clickupId}` : undefined);
 
   return (
-    <li className="group flex items-center gap-2 rounded-el px-1 py-1 hover:bg-panel2">
+    <li className="group relative flex items-center gap-2 rounded-el px-1 py-1 hover:bg-panel2">
       <CompleteButton task={task} size="sm" />
       <button
         onClick={() => onEditTask(task)}
@@ -654,39 +688,41 @@ function PlannedRow({
       >
         <span
           className={cn(
-            "block truncate text-sm",
+            "line-clamp-2 text-sm leading-snug",
             task.status === "completado" ? "text-faint line-through" : "text-ink",
           )}
         >
           {task.title}
         </span>
       </button>
-      {clickupHref && (
-        <a
-          href={clickupHref}
-          target="_blank"
-          rel="noopener noreferrer"
-          onClick={(e) => e.stopPropagation()}
-          title="Abrir en ClickUp"
-          className="shrink-0 rounded-el p-0.5 text-faint opacity-0 transition-opacity hover:text-accent group-hover:opacity-100"
-        >
-          <ExternalLink className="h-3.5 w-3.5" />
-        </a>
-      )}
-      <StatusDot status={task.status} />
       {item.carriedFrom && (
         <span className="text-[10px] text-faint" title="Traída de otro día">
           ↩
         </span>
       )}
-      <MoveButtons idx={idx} total={total} onMove={onMove} />
-      <button
-        onClick={onRemove}
-        title="Quitar del día (la tarea no se toca)"
-        className="rounded-el p-1 text-faint opacity-0 transition-opacity hover:text-danger group-hover:opacity-100"
-      >
-        <X className="h-3.5 w-3.5" />
-      </button>
+      <StatusDot status={task.status} />
+      <RowActions>
+        {clickupHref && (
+          <a
+            href={clickupHref}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(e) => e.stopPropagation()}
+            title="Abrir en ClickUp"
+            className="rounded-el p-1 text-faint hover:text-accent"
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+          </a>
+        )}
+        <MoveButtons idx={idx} total={total} onMove={onMove} />
+        <button
+          onClick={onRemove}
+          title="Quitar del día (la tarea no se toca)"
+          className="rounded-el p-1 text-faint hover:text-danger"
+        >
+          <X className="h-3.5 w-3.5" />
+        </button>
+      </RowActions>
     </li>
   );
 }
@@ -730,10 +766,10 @@ function ImprevistoRow({
   const daysOpen = differenceInCalendarDays(new Date(today), new Date(imprevisto.day)) + 1;
 
   return (
-    <li className="group flex items-center gap-2 rounded-el px-1 py-1 hover:bg-panel2">
+    <li className="group relative flex items-center gap-2 rounded-el px-1 py-1 hover:bg-panel2">
       {/* Izquierda: el estado real del trabajo. Resuelto → check verde
           (clic = reabrir). Promovido con tarea completada → check verde
-          punteado (se resuelve desde la tarea, no desde acá). Promovido
+          punteado (se resuelve desde la tarea, no desde aquí). Promovido
           en curso → flechita. Abierto → check para resolver. */}
       {promoted ? (
         promotedTaskDone ? (
@@ -769,7 +805,7 @@ function ImprevistoRow({
 
       <span
         className={cn(
-          "min-w-0 flex-1 truncate text-sm",
+          "line-clamp-2 min-w-0 flex-1 text-sm leading-snug",
           // Tachado solo cuando el trabajo REALMENTE terminó: resuelto, o
           // promovido cuya tarea ya está completada.
           resolved || promotedTaskDone ? "text-faint line-through" : "text-ink",
@@ -824,24 +860,25 @@ function ImprevistoRow({
             promoviendo…
           </span>
         ))}
-      {!promoted && !resolved && (
+      <RowActions>
+        {!promoted && !resolved && (
+          <button
+            onClick={onPromote}
+            title="Promover a tarea del tablero (sale de imprevistos y pasa a Mesa Técnica)"
+            className="rounded-el p-1 text-faint hover:text-accent"
+          >
+            <ArrowUpRight className="h-3.5 w-3.5" />
+          </button>
+        )}
+        {onMove && !old && <MoveButtons idx={idx} total={total} onMove={onMove} />}
         <button
-          onClick={onPromote}
-          title="Promover a tarea del tablero (sale de imprevistos y pasa a Mesa Técnica)"
-          className="shrink-0 rounded-el p-1 text-faint opacity-0 transition-opacity hover:text-accent group-hover:opacity-100"
+          onClick={onRemove}
+          title="Borrar imprevisto"
+          className="rounded-el p-1 text-faint hover:text-danger"
         >
-          <ArrowUpRight className="h-3.5 w-3.5" />
+          <X className="h-3.5 w-3.5" />
         </button>
-      )}
-
-      {onMove && !old && <MoveButtons idx={idx} total={total} onMove={onMove} />}
-      <button
-        onClick={onRemove}
-        title="Borrar imprevisto"
-        className="rounded-el p-1 text-faint opacity-0 transition-opacity hover:text-danger group-hover:opacity-100"
-      >
-        <X className="h-3.5 w-3.5" />
-      </button>
+      </RowActions>
     </li>
   );
 }
