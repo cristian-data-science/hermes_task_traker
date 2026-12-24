@@ -12,8 +12,8 @@
  * necesitan aunque a mitad de mañana la sacaras de la lista.
  *
  * ===== ZONAS HORARIAS =====
- * Igual que catchups: el cliente calcula `day` (medianoche local, DST-safe
- * con startOfDay de catchupConfig) y el backend solo compara números.
+ * El cliente calcula `day` (medianoche local) y el backend solo compara
+ * números.
  */
 
 import { query, mutation } from "./_generated/server";

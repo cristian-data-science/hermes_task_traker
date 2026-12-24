@@ -1154,15 +1154,8 @@ export const detachFromClickup = mutation({
 });
 
 /**
- * Pin "llevar al catch-up": marca o desmarca una tarea como tema a conversar
- * con la jefatura, con una nota corta opcional.
- *
- * Existe para resolver el problema real: el martes a las 9 no te acordás de
- * por qué el jueves anterior algo se trabó. Lo marcás en el momento, con el
- * contexto fresco, y aparece solo en el bloque "Temas para conversar".
- *
- * El pin NO es un estado de la tarea ni toca ClickUp: es una anotación tuya
- * para tu reunión.
+ * Pin "llevar al catch-up": marca o desmarca la tarea, con una nota corta
+ * opcional. No es un estado ni toca ClickUp. Se limpia en `catchups.finish`.
  */
 export const toggleCatchupFlag = mutation({
   args: {

@@ -339,9 +339,7 @@ function Dashboard({
                     // filtros propios, independientes de los del tablero.
                     <InsightsView />
                   ) : (
-                    // El catch-up NO recibe `filteredTasks`: su ventana temporal
-                    // y su alcance de área los define él mismo. Recibe la lista
-                    // completa solo para poder abrir el modal desde sus filas.
+                    // Lista completa: un pin se ve aunque haya filtros activos.
                     <CatchupView tasks={tasks} onEditTask={openEdit} />
                   )}
                 </div>
