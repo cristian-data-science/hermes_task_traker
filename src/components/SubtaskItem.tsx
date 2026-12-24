@@ -76,8 +76,8 @@ export function SubtaskItem({ subtask, onToggle, onRemove }: SubtaskItemProps) {
         className={cn(
           "grid h-5 w-5 shrink-0 place-items-center rounded-[5px] border-2 transition-all",
           subtask.done
-            ? "border-[var(--status-completado)] bg-[var(--status-completado)] text-white"
-            : "border-line2 bg-transparent hover:border-[var(--status-completado)] hover:bg-[color-mix(in_srgb,var(--status-completado)_12%,transparent)]",
+            ? "border-[var(--status-completado)] bg-[var(--status-completado)] text-acfg"
+            : "border-faint bg-transparent hover:border-[var(--status-completado)] hover:bg-[color-mix(in_srgb,var(--status-completado)_12%,transparent)]",
         )}
       >
         {subtask.done && <Check className="h-3 w-3" strokeWidth={3.5} />}

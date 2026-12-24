@@ -240,17 +240,14 @@ export default defineSchema({
         resolvedAt: v.optional(v.number()),
       }),
     ),
-    // ===== Catch-up semanal =====
-    /**
-     * Pin "llevar al catch-up": la tarea aparece en el bloque "Temas para
-     * conversar" de la vista Catch-up. Se marca durante la semana, con el
-     * tema fresco, y se limpia al cerrar la semana.
-     */
+    // ===== Catch-up =====
+    /** Pin "llevar al catch-up". Privado: nunca viaja a ClickUp. */
     catchupFlag: v.optional(v.boolean()),
-    /** Nota corta del porqué se marcó (qué quieres conversar de esta tarea). */
+    /** Nota corta: qué conversar de esta tarea. */
     catchupNote: v.optional(v.string()),
-    /** Cuándo se marcó, para ubicarla en la semana correcta. */
     catchupFlaggedAt: v.optional(v.number()),
+    /** Último catch-up terminado en el que estuvo la tarea. */
+    lastCatchupAt: v.optional(v.number()),
     // ===== Capa agente (executor=zcode, despachado por agent-bridge) =====
     /**
      * Tipo de tarea delegada. Determina el mundo de trabajo:
@@ -486,67 +483,31 @@ export default defineSchema({
     .index("by_at", ["at"])
     .index("by_task", ["taskId", "at"]),
 
-  // ===== Catch-ups cerrados (el ciclo semana a semana) =====
+  // ===== Catch-ups terminados =====
   /**
-   * Una fila por semana cerrada. Guarda un SNAPSHOT congelado de lo que se
-   * presentó (no se recalcula después: lo que dijiste el martes pasado no
-   * cambia porque hoy hayas completado algo) más tus notas y los compromisos
-   * que asumiste para la semana siguiente.
-   *
-   * Los compromisos enlazados a una tarea (`taskId`) se resuelven solos
-   * leyendo el tablero; los sueltos se marcan a mano (`manualDone`).
+   * Una fila por catch-up. `snapshot` es JSON: con `v: 2` guarda las tareas
+   * pineadas (ver `catchups.ts`). Las filas sin versión son cierres semanales
+   * del formato anterior; `notes` y `commitments` solo existen en esas.
    */
   catchups: defineTable({
-    /** Inicio del período (ms). Lo calcula el cliente en hora local. */
+    /** Clave de orden: inicio de la semana (antiguas) o momento del cierre. */
     weekStart: v.number(),
-    /** Fin del período (ms, exclusivo). */
     weekEnd: v.number(),
     closedAt: v.number(),
-    /** Notas libres tuyas sobre la semana (markdown plano). */
     notes: v.optional(v.string()),
-    /** JSON congelado de las métricas y listados al momento del cierre. */
     snapshot: v.string(),
     commitments: v.array(
       v.object({
         id: v.string(),
         text: v.string(),
-        /** Tarea enlazada: permite resolver el cumplimiento automáticamente. */
         taskId: v.optional(v.id("tasks")),
-        /** Marca manual para compromisos sin tarea enlazada. */
         manualDone: v.optional(v.boolean()),
-        /**
-         * Cuántas semanas viene arrastrándose este compromiso. 0 = nuevo.
-         * Se muestra como "arrastrado ×N" — incómodo a propósito.
-         */
         carryCount: v.optional(v.number()),
-        /**
-         * Identidad estable a través de los arrastres: todas las apariciones
-         * del MISMO compromiso, semana tras semana, comparten `rootId`.
-         *
-         * Es lo que permite reconstruir el linaje ("esto lo vienes prometiendo
-         * hace 5 semanas") sin lo cual la bitácora es una pila de semanas
-         * sueltas. Opcional porque los cierres anteriores a este campo no lo
-         * tienen: para esos se deduce del sufijo del `id`.
-         */
         rootId: v.optional(v.string()),
       }),
     ),
     createdAt: v.number(),
     updatedAt: v.number(),
-  }).index("by_weekStart", ["weekStart"]),
-
-  // ===== Exclusiones del catch-up =====
-  /**
-   * Tareas quitadas a mano del resumen de UNA semana (la X de la vista).
-   * Solo afectan la vista y sus contadores: la tarea sigue en el tablero y
-   * en ClickUp. Como viven por `weekStart`, el cierre congela el snapshot
-   * sin la tarea y la semana siguiente vuelve a mostrarla (si sigue viva).
-   */
-  catchupExclusions: defineTable({
-    /** Semana a la que aplica la exclusión (= `from` de la ventana). */
-    weekStart: v.number(),
-    taskId: v.id("tasks"),
-    createdAt: v.number(),
   }).index("by_weekStart", ["weekStart"]),
 
   // ===== Panel Hoy: imprevistos (trabajo no trackeado) =====
@@ -562,7 +523,7 @@ export default defineSchema({
    * tasks: el error queda en la fila y se reintenta en el próximo sweep.
    *
    * `day` es el inicio del día en hora LOCAL, calculado por el cliente
-   * (patrón de catchups: el backend nunca decide qué día es hoy).
+   * (el backend nunca decide qué día es hoy).
    * `open` está desnormalizado (true = sin resolver ni promover) porque
    * Convex no indexa bien los opcionales undefined.
    */

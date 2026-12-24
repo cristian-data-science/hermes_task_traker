@@ -774,7 +774,7 @@ function ImprevistoRow({
       {promoted ? (
         promotedTaskDone ? (
           <span
-            className="grid h-6 w-6 shrink-0 place-items-center rounded-full border border-dashed border-[var(--status-completado)] bg-[var(--status-completado)] text-white"
+            className="grid h-6 w-6 shrink-0 place-items-center rounded-full border border-dashed border-[var(--status-completado)] bg-[var(--status-completado)] text-acfg"
             title="La tarea promovida está completada"
           >
             <Check className="h-3.5 w-3.5" strokeWidth={3} />
@@ -795,8 +795,8 @@ function ImprevistoRow({
           className={cn(
             "grid h-6 w-6 shrink-0 place-items-center rounded-full border transition-all",
             resolved
-              ? "border-transparent bg-[var(--status-completado)] text-white"
-              : "border-line bg-panel text-mute hover:border-[var(--status-completado)] hover:text-[var(--status-completado)]",
+              ? "border-acfg bg-[var(--status-completado)] text-acfg"
+              : "border-faint bg-panel text-mute hover:border-[var(--status-completado)] hover:text-[var(--status-completado)]",
           )}
         >
           <Check className="h-3.5 w-3.5" strokeWidth={3} />
