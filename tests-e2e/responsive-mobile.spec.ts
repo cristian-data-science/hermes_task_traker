@@ -44,7 +44,7 @@ test("kanban: columnas 82vw con snap y scroll contenido en móvil", async ({ pag
   await expectNoHorizontalOverflow(page);
 
   // Móvil (<sm): columnas 82vw con snap. ≥sm (tablet): 288px fijos.
-  const firstCol = page.locator(".snap-x > div").first();
+  const firstCol = page.locator(".snap-x > section").first();
   await firstCol.waitFor({ state: "visible", timeout: 15_000 });
   const box = await firstCol.boundingBox();
   const vw = page.viewportSize()!.width;

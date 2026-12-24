@@ -338,7 +338,7 @@ export function AssignedInboxModal({ open, onClose }: AssignedInboxModalProps) {
                     Asignadas a mí sin trackear
                   </h2>
                   <p className="truncate text-[11px] text-mute">
-                    Tareas de ClickUp asignadas a vos que no están en el tablero
+                    Tareas de ClickUp asignadas a ti que no están en el tablero
                   </p>
                 </div>
               </div>
@@ -396,7 +396,7 @@ export function AssignedInboxModal({ open, onClose }: AssignedInboxModalProps) {
                   <Check className="mx-auto mb-2 h-7 w-7 text-accent" />
                   <p className="text-sm">
                     {tasks.length === 0
-                      ? "No hay tareas asignadas a vos fuera del tablero."
+                      ? "No hay tareas asignadas a ti fuera del tablero."
                       : q
                         ? "Sin resultados para el filtro."
                         : "Agregaste todo lo que había."}

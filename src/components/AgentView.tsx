@@ -367,7 +367,7 @@ function Section({
       </h3>
       {count === 0 ? (
         <p className="rounded-el border-el border-dashed border-line px-3 py-2.5 text-[11px] text-faint">
-          Nada por acá
+          Nada por aquí
         </p>
       ) : (
         <div className="space-y-2">{children}</div>

@@ -1,9 +1,11 @@
 /**
  * Delegación al agente dentro del TaskModal, agrupada por DIMENSIÓN (riel de
- * etiquetas a la izquierda): Trabajo (tipo) → Dónde (carpeta registrada o
- * propia, en el mismo lugar, + material de contexto) → Cómo (autonomía, plan,
- * git) → Avisos (WhatsApp). El modelo vive junto al selector de ejecutor
- * (AgentModelSelect). Solo con ejecutor despachable y en la web.
+ * etiquetas a la izquierda): Cuenta → Modelo → Trabajo (tipo) → Carpeta
+ * (registrada o propia + contexto) → Modo (autonomía, plan, git) → Avisos.
+ * Cada grupo muestra SOLO la descripción de la opción elegida (una línea);
+ * el resto vive en tooltips. Al editar una tarea ya delegada, el modal la
+ * muestra plegada con AgentConfigSummary. Solo con ejecutor despachable y en
+ * la web.
  *
  * Controlado desde TaskModal vía value/onChange para que hidrate/beba del
  * mismo borrador que el resto del formulario.
@@ -37,6 +39,7 @@ import {
   AGENT_UI_ENABLED,
   CLAUDE_EFFORTS,
   CLAUDE_EFFORT_LABEL,
+  agentModelLabel,
   cn,
   composeClaudeModel,
   formatAgo,
@@ -144,16 +147,12 @@ function ContextoAdicional({
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        className="flex w-full items-center gap-1.5 rounded-el border-el border-line px-2 py-1.5 text-[11px] font-medium text-ink transition-colors hover:bg-panel2"
+        title="Carpetas o archivos de otro lado del disco que el agente lee (solo lectura)"
+        className="inline-flex items-center gap-1.5 text-xs font-medium text-mute transition-colors hover:text-ink"
       >
-        <span>{open ? "−" : "＋"} Contexto adicional</span>
-        <span className="min-w-0 truncate text-[10px] font-normal text-faint">
-          {open
-            ? "carpetas o archivos de otro lado · solo lectura"
-            : count > 0
-              ? `${count} ${count === 1 ? "ítem listo" : "ítems listos"} · carpetas o archivos de otro lado`
-              : "carpeta distinta de la destino, o archivos de otro lado"}
-        </span>
+        <span aria-hidden>{open ? "−" : "＋"}</span>
+        Contexto adicional
+        {count > 0 && <span className="text-[11px] font-normal text-faint">({count})</span>}
       </button>
       {open && <div className="mt-2">{children}</div>}
     </div>
@@ -262,7 +261,7 @@ export function AgentDelegationSection({
     <div className="divide-y divide-line border-t border-line">
       {/* Cuenta: con qué login de Claude Code corre (se verifica antes de lanzar). */}
       {executor === "claude" && (
-        <Dim label="Cuenta" hint="de Claude Code">
+        <Dim label="Cuenta">
           <ClaudeAccountPicker
             value={value.claudeAccount}
             onChange={(claudeAccount) => onChange({ ...value, claudeAccount })}
@@ -273,7 +272,7 @@ export function AgentDelegationSection({
       )}
 
       {/* Modelo: pegado al agente elegido arriba (el catálogo depende de él). */}
-      <Dim label="Modelo" hint={`de ${EXECUTOR_META[executor].label}`}>
+      <Dim label="Modelo">
         <AgentModelSelect
           executor={executor}
           value={value.model}
@@ -282,7 +281,7 @@ export function AgentDelegationSection({
       </Dim>
 
       {/* Trabajo: el tipo decide el mundo (Git vs archivos) y las reglas. */}
-      <Dim label="Trabajo" hint="Define reglas y carpetas válidas">
+      <Dim label="Trabajo">
         <div
           role="radiogroup"
           aria-label="Tipo de trabajo"
@@ -314,7 +313,7 @@ export function AgentDelegationSection({
                   onChange({ ...value, taskType: t, workspaceId: stillValid ? value.workspaceId : "" });
                 }}
                 className={cn(
-                  "flex flex-col items-center gap-1 rounded-el border-el px-1 py-2 text-[10px] font-medium transition-colors",
+                  "flex flex-col items-center gap-1 rounded-el border-el px-1 py-2 text-xs font-medium transition-colors",
                   active ? cn(accent.border, accent.bg, "text-ink") : "border-line text-mute hover:bg-panel2",
                   bloqueado && "cursor-not-allowed opacity-40 hover:bg-transparent",
                 )}
@@ -325,7 +324,7 @@ export function AgentDelegationSection({
             );
           })}
         </div>
-        <p className="mt-1.5 text-[11px] leading-snug text-faint">
+        <p className="mt-1.5 text-[11px] leading-snug text-mute">
           {typeMeta ? (
             <>
               {typeMeta.hint}
@@ -339,43 +338,22 @@ export function AgentDelegationSection({
       </Dim>
 
       {/* Dónde: carpeta de trabajo (registrada o propia) + contexto. */}
-      <Dim
-        label={isCorreo ? "Contexto" : "Dónde"}
-        hint={isCorreo ? "El agente no escribe: redacta" : "Carpeta y material"}
-      >
+      <Dim label={isCorreo ? "Contexto" : "Carpeta"}>
         {!isCorreo && (
-          <>
-            <div
-              role="radiogroup"
-              aria-label="Carpeta de trabajo"
-              className="mb-2 inline-flex w-full rounded-el border-el border-line p-0.5 sm:w-auto"
-            >
-              {[
-                { custom: false, label: "Carpeta registrada", sub: "repos y reportes" },
-                { custom: true, label: "Carpeta propia", sub: "local, sin git" },
-              ].map((opt) => {
-                const active = value.customMode === opt.custom;
-                return (
-                  <button
-                    key={opt.label}
-                    type="button"
-                    role="radio"
-                    aria-checked={active}
-                    onClick={() => setFolderMode(opt.custom)}
-                    className={cn(
-                      "flex-1 rounded-[calc(var(--radius)-2px)] px-3 py-1.5 text-left text-xs transition-colors sm:flex-none",
-                      active ? cn(accent.bg, "text-ink") : "text-mute hover:text-ink",
-                    )}
-                  >
-                    <span className="font-semibold">{opt.label}</span>
-                    <span className="ml-1.5 hidden text-[10px] text-faint sm:inline">{opt.sub}</span>
-                  </button>
-                );
-              })}
-            </div>
+          <div className="flex flex-wrap items-stretch gap-2">
+            <Segmented
+              ariaLabel="Carpeta de trabajo"
+              accentBg={accent.bg}
+              value={value.customMode ? "propia" : "registrada"}
+              onChange={(v) => setFolderMode(v === "propia")}
+              options={[
+                { value: "registrada", label: "Registrada", title: "Repos y reportes registrados" },
+                { value: "propia", label: "Propia", title: "Carpeta local cualquiera, sin git" },
+              ]}
+            />
 
             {!value.customMode ? (
-              <>
+              <div className="min-w-[12rem] flex-1">
                 <select
                   value={value.workspaceId}
                   onChange={(e) => onChange({ ...value, workspaceId: e.target.value })}
@@ -410,14 +388,9 @@ export function AgentDelegationSection({
                     </optgroup>
                   )}
                 </select>
-                {chosen && (
-                  <p className="mt-1 truncate font-mono text-[10px] text-faint" title={chosen.path}>
-                    {workspaceLabel(chosen)}
-                  </p>
-                )}
-              </>
+              </div>
             ) : (
-              <>
+              <div className="min-w-[12rem] flex-1">
                 <div className="flex gap-1.5">
                   <input
                     value={value.customFolder}
@@ -438,21 +411,29 @@ export function AgentDelegationSection({
                     {picker.esperando ? "Eligiendo…" : "Elegir…"}
                   </button>
                 </div>
-                <p
-                  className={cn(
-                    "mt-1 text-[10px] leading-snug",
-                    pathInvalid ? "text-amber-600 dark:text-amber-400" : "text-faint",
-                  )}
-                >
-                  {pathInvalid
-                    ? "Debe ser una ruta absoluta de este PC (C:\\… o \\\\servidor\\…)."
-                    : picker.esperando
-                      ? "Se abrió el diálogo de Windows: elige o crea la carpeta."
-                      : "Pega la ruta o elígela — si no existe, se crea al despachar. Sin git: nada se versiona ni sube."}
-                </p>
-              </>
+              </div>
             )}
-          </>
+          </div>
+        )}
+        {/* Una sola línea bajo la carpeta: ruta elegida, error o ayuda. */}
+        {!isCorreo && !value.customMode && chosen && (
+          <p className="mt-1.5 truncate font-mono text-[11px] text-faint" title={chosen.path}>
+            {workspaceLabel(chosen)}
+          </p>
+        )}
+        {!isCorreo && value.customMode && (
+          <p
+            className={cn(
+              "mt-1.5 text-[11px] leading-snug",
+              pathInvalid ? "text-amber-600 dark:text-amber-400" : "text-mute",
+            )}
+          >
+            {pathInvalid
+              ? "Debe ser una ruta absoluta de este PC (C:\\… o \\\\servidor\\…)."
+              : picker.esperando
+                ? "Se abrió el diálogo de Windows: elige o crea la carpeta."
+                : "Si no existe, se crea al despachar. Sin git: nada se versiona ni sube."}
+          </p>
         )}
 
         {/* Material de contexto: justo debajo de la carpeta. */}
@@ -460,12 +441,12 @@ export function AgentDelegationSection({
           {value.customMode && !isCorreo ? (
             <>
               <div className="flex items-center justify-between gap-2">
-                <p className="text-[11px] font-semibold text-ink">Archivos para el agente</p>
+                <p className="text-xs font-medium text-ink">Archivos para el agente</p>
                 <button
                   type="button"
                   disabled={picker.esperando}
                   onClick={() => picker.abrir("files")}
-                  className="rounded-el border-el border-line px-2 py-1 text-[10px] font-medium text-ink hover:bg-panel2 disabled:opacity-50"
+                  className="rounded-el border-el border-line px-2 py-1 text-xs font-medium text-ink hover:bg-panel2 disabled:opacity-50"
                 >
                   + Agregar archivos…
                 </button>
@@ -476,7 +457,7 @@ export function AgentDelegationSection({
                     <span
                       key={a}
                       title={a}
-                      className="inline-flex max-w-full items-center gap-1 rounded-el border-el border-line bg-panel2 px-1.5 py-0.5 font-mono text-[10px] text-ink"
+                      className="inline-flex max-w-full items-center gap-1 rounded-el border-el border-line bg-panel2 px-1.5 py-0.5 font-mono text-[11px] text-ink"
                     >
                       <span className="truncate">{a.split(/[\\/]/).pop()}</span>
                       <button
@@ -496,7 +477,7 @@ export function AgentDelegationSection({
                   ))}
                 </div>
               ) : null}
-              <p className="mt-1 text-[10px] leading-snug text-faint">
+              <p className="mt-1 text-[11px] leading-snug text-mute">
                 Se copian dentro de la carpeta al despachar; los originales quedan donde están.
               </p>
             </>
@@ -508,174 +489,223 @@ export function AgentDelegationSection({
         </div>
       </Dim>
 
-      {/* Cómo: autonomía, plan antes de ejecutar y (si aplica) git. */}
-      <Dim label="Cómo" hint="Cuánto decide solo">
-        <div
-          role="radiogroup"
-          aria-label="Autonomía"
-          className="grid grid-cols-1 gap-1.5 sm:grid-cols-3"
-        >
-          {AUTONOMIES.map((a) => {
-            const meta = AUTONOMY_META[a];
-            const active = value.autonomy === a;
-            return (
-              <button
-                key={a}
-                type="button"
-                role="radio"
-                aria-checked={active}
-                onClick={() => onChange({ ...value, autonomy: a })}
-                className={cn(
-                  "flex flex-col gap-0.5 rounded-el border-el p-2 text-left transition-colors",
-                  active ? cn(accent.border, accent.bg) : "border-line hover:bg-panel2",
-                )}
-              >
-                <span className="flex items-center gap-1.5 text-xs font-semibold text-ink">
-                  <meta.Icon className={cn("h-3.5 w-3.5", active && accent.text)} />
-                  {meta.label}
-                </span>
-                <span className="text-[10px] leading-snug text-mute">{meta.desc}</span>
-              </button>
-            );
-          })}
+      {/* Modo: autonomía, plan antes de ejecutar y (si aplica) git. Solo la
+          descripción de lo elegido, en una línea. */}
+      <Dim label="Modo">
+        <div className="flex flex-wrap items-center gap-2">
+          <Segmented
+            ariaLabel="Autonomía"
+            accentBg={accent.bg}
+            value={value.autonomy}
+            onChange={(a) => onChange({ ...value, autonomy: a as Autonomy })}
+            options={AUTONOMIES.map((a) => ({
+              value: a,
+              label: AUTONOMY_META[a].label,
+              title: AUTONOMY_META[a].desc,
+              Icon: AUTONOMY_META[a].Icon,
+            }))}
+          />
+          <Segmented
+            ariaLabel="Modo de ejecución"
+            accentBg={accent.bg}
+            value={value.planMode ? "plan" : "directo"}
+            onChange={(v) => onChange({ ...value, planMode: v === "plan" })}
+            options={[
+              { value: "directo", label: "Directo", title: "Planifica y ejecuta de una", Icon: Rocket },
+              { value: "plan", label: "Plan primero", title: "Planifica en solo lectura y espera tu OK", Icon: Compass },
+            ]}
+          />
         </div>
-
-        <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5">
-          <div role="radiogroup" aria-label="Modo de ejecución" className="inline-flex rounded-el border-el border-line p-0.5">
-            {[
-              { plan: false, label: "Directo", Icon: Rocket },
-              { plan: true, label: "Plan primero", Icon: Compass },
-            ].map((opt) => {
-              const active = value.planMode === opt.plan;
-              return (
-                <button
-                  key={opt.label}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  onClick={() => onChange({ ...value, planMode: opt.plan })}
-                  className={cn(
-                    "inline-flex items-center gap-1.5 rounded-[calc(var(--radius)-2px)] px-2.5 py-1 text-xs font-medium transition-colors",
-                    active ? cn(accent.bg, "text-ink") : "text-mute hover:text-ink",
-                  )}
-                >
-                  <opt.Icon className={cn("h-3.5 w-3.5", active && accent.text)} />
-                  {opt.label}
-                </button>
-              );
-            })}
-          </div>
-          <span className="text-[10px] leading-snug text-faint">
-            {value.planMode
-              ? "Planifica en solo lectura y espera tu OK antes de ejecutar."
-              : "Planifica y ejecuta de una: revisas el resultado al final."}
-          </span>
-        </div>
-
         {/* Estrategia de Git: desarrollo y ops, con carpeta registrada (la
             propia queda fija en solo-local). */}
         {(value.taskType === "desarrollo" || value.taskType === "ops") && !value.customMode && (
-          <div className="mt-3">
-            <p className="mb-1.5 text-[11px] font-semibold text-ink">Git</p>
-            <div role="radiogroup" aria-label="Estrategia de Git" className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-              {GIT_STRATEGIES.map((g) => {
-                const meta = GIT_STRATEGY_META[g];
-                const active = value.gitStrategy === g;
-                const danger = g === "main-directo";
-                return (
-                  <button
-                    key={g}
-                    type="button"
-                    role="radio"
-                    aria-checked={active}
-                    title={meta.desc}
-                    onClick={() => onChange({ ...value, gitStrategy: g })}
-                    className={cn(
-                      "flex flex-col gap-0.5 rounded-el border-el p-2 text-left transition-colors",
-                      active
-                        ? danger
-                          ? "border-red-500/60 bg-red-500/10"
-                          : cn(accent.border, accent.bg)
-                        : "border-line hover:bg-panel2",
-                    )}
-                  >
-                    <span className="flex items-center gap-1.5 text-xs font-semibold text-ink">
-                      <meta.Icon className={cn("h-3.5 w-3.5", active && (danger ? "text-red-500" : accent.text))} />
-                      {meta.label}
-                    </span>
-                    <span className="text-[10px] leading-snug text-mute">
-                      {meta.desc}
-                      {danger && " ⚠ Se publica a producción al pushear."}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <span className="text-xs text-mute">Git</span>
+            <Segmented
+              ariaLabel="Estrategia de Git"
+              accentBg={value.gitStrategy === "main-directo" ? "bg-red-500/15" : accent.bg}
+              value={value.gitStrategy}
+              onChange={(g) => onChange({ ...value, gitStrategy: g as GitStrategy })}
+              options={GIT_STRATEGIES.map((g) => ({
+                value: g,
+                label: g === "rama-pr" ? "Rama + PR" : "Directo a main",
+                title: GIT_STRATEGY_META[g].desc,
+                Icon: GIT_STRATEGY_META[g].Icon,
+              }))}
+            />
           </div>
         )}
+        <p className="mt-1.5 text-[11px] leading-snug text-mute">
+          {AUTONOMY_META[value.autonomy].desc}
+          {value.planMode && " Primero planifica y espera tu OK."}
+        </p>
+        {value.gitStrategy === "main-directo" &&
+          (value.taskType === "desarrollo" || value.taskType === "ops") &&
+          !value.customMode && (
+            <p className="mt-0.5 text-[11px] leading-snug text-red-600 dark:text-red-400">
+              ⚠ Commits y push directo a master/main: se publica a producción al pushear.
+            </p>
+          )}
       </Dim>
 
       {/* Avisos por WhatsApp (vía Hermes). */}
-      <Dim label="Avisos" hint="WhatsApp vía Hermes">
+      <Dim label="Avisos">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-          <div role="radiogroup" aria-label="Avisos por WhatsApp" className="inline-flex rounded-el border-el border-line p-0.5">
-            {NOTIFY_MODES.map((n) => {
-              const active = value.notifyWhatsapp === n;
-              return (
-                <button
-                  key={n}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  onClick={() => onChange({ ...value, notifyWhatsapp: n })}
-                  className={cn(
-                    "rounded-[calc(var(--radius)-2px)] px-2.5 py-1 text-xs font-medium transition-colors",
-                    active ? "bg-emerald-500/15 text-ink" : "text-mute hover:text-ink",
-                  )}
-                >
-                  {NOTIFY_META[n].label}
-                </button>
-              );
-            })}
-          </div>
-          <span className="text-[10px] leading-snug text-faint">{NOTIFY_META[value.notifyWhatsapp].desc}</span>
+          <Segmented
+            ariaLabel="Avisos por WhatsApp"
+            accentBg="bg-emerald-500/15"
+            value={value.notifyWhatsapp}
+            onChange={(n) => onChange({ ...value, notifyWhatsapp: n as NotifyMode })}
+            options={NOTIFY_MODES.map((n) => ({
+              value: n,
+              label: NOTIFY_META[n].label,
+              title: NOTIFY_META[n].desc,
+            }))}
+          />
+          <span className="text-[11px] leading-snug text-mute">
+            WhatsApp · {NOTIFY_META[value.notifyWhatsapp].desc.toLowerCase()}
+          </span>
         </div>
       </Dim>
-
-      {/* Estado del puente: qué pasa al guardar. */}
-      <p className="flex items-center gap-1.5 pt-3 text-[10px] text-faint">
-        {bridge?.active ? (
-          <>
-            <CircleDot className="h-3 w-3 shrink-0 text-emerald-500" />
-            {(bridge.activeRuns ?? []).length > 0
-              ? `Puente activo con ${bridge.activeRuns.length} corrida${bridge.activeRuns.length > 1 ? "s" : ""}: tu tarea sale en cuanto haya espacio${(bridge.queueDepth ?? 0) > 0 ? ` (${bridge.queueDepth} en cola)` : ""}.`
-              : "Puente activo: se despacha en segundos al guardar."}
-          </>
-        ) : (
-          <>
-            <Circle className="h-3 w-3 shrink-0" />
-            Puente apagado: quedará en cola y saldrá al encender el puente.
-          </>
-        )}
-      </p>
     </div>
   );
 }
 
 /**
  * Fila de dimensión: nombre corto a la izquierda (riel) y controles a la
- * derecha; en pantallas chicas se apila. Las filas se separan con una línea
- * (divide-y del contenedor), sin tarjetas anidadas.
+ * derecha; en pantallas chicas se apila. Sin subtítulos: la ayuda vive en
+ * una sola línea bajo los controles (la de la opción elegida).
  */
-function Dim({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+function Dim({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="grid gap-2 py-3 sm:grid-cols-[6.5rem_minmax(0,1fr)] sm:gap-4">
-      <div className="sm:pt-1">
-        <p className="text-xs font-semibold text-ink">{label}</p>
-        {hint && <p className="text-[10px] leading-snug text-faint">{hint}</p>}
-      </div>
+    <div className="grid gap-1.5 py-3 first:pt-0 sm:grid-cols-[5rem_minmax(0,1fr)] sm:gap-4">
+      <p className="text-xs font-medium text-mute sm:pt-2">{label}</p>
       <div className="min-w-0">{children}</div>
     </div>
+  );
+}
+
+/**
+ * Control segmentado único del modal (autonomía, plan, git, avisos, carpeta,
+ * esfuerzo): mismo alto, mismo tamaño de letra, la descripción en tooltip.
+ */
+export function Segmented<T extends string>({
+  ariaLabel,
+  value,
+  onChange,
+  options,
+  accentBg,
+  className,
+}: {
+  ariaLabel: string;
+  value: T;
+  onChange: (v: T) => void;
+  options: Array<{ value: T; label: string; title?: string; Icon?: typeof Rocket }>;
+  accentBg: string;
+  className?: string;
+}) {
+  return (
+    <div
+      role="radiogroup"
+      aria-label={ariaLabel}
+      className={cn("inline-flex max-w-full flex-wrap rounded-el border-el border-line p-0.5", className)}
+    >
+      {options.map((o) => {
+        const active = value === o.value;
+        return (
+          <button
+            key={o.value}
+            type="button"
+            role="radio"
+            aria-checked={active}
+            title={o.title}
+            onClick={() => onChange(o.value)}
+            className={cn(
+              "inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-[calc(var(--radius)-2px)] px-2.5 py-1.5 text-xs font-medium transition-colors",
+              active ? cn(accentBg, "text-ink") : "text-mute hover:text-ink",
+            )}
+          >
+            {o.Icon && <o.Icon className="h-3.5 w-3.5 shrink-0" />}
+            {o.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Estado del puente para el pie del modal: qué pasa al guardar. */
+export function BridgeStatusLine() {
+  const { token } = useAuth();
+  const bridge = useQuery(api.agent.bridgeStatus, token ? { sessionToken: token } : "skip");
+  if (!bridge) return null;
+  return (
+    <p className="flex min-w-0 items-center gap-1.5 text-[11px] text-mute">
+      {bridge.active ? (
+        <CircleDot className="h-3 w-3 shrink-0 text-emerald-500" />
+      ) : (
+        <Circle className="h-3 w-3 shrink-0 text-faint" />
+      )}
+      <span className="truncate">
+        {!bridge.active
+          ? "Puente apagado: queda en cola"
+          : (bridge.activeRuns ?? []).length > 0
+            ? `Puente con ${bridge.activeRuns.length} corrida${bridge.activeRuns.length > 1 ? "s" : ""}${(bridge.queueDepth ?? 0) > 0 ? ` · ${bridge.queueDepth} en cola` : ""}`
+            : "Puente activo · sale al guardar"}
+      </span>
+    </p>
+  );
+}
+
+/**
+ * Resumen plegado de la delegación (edición de una tarea ya delegada): una
+ * línea con todo lo decidido y "Editar" para desplegar el detalle.
+ */
+export function AgentConfigSummary({
+  executor,
+  value,
+  onEdit,
+}: {
+  executor: DelegatedExecutor;
+  value: AgentConfig;
+  onEdit: () => void;
+}) {
+  const { token } = useAuth();
+  const workspaces =
+    useQuery(api.agent.listWorkspaces, token ? { sessionToken: token } : "skip") ?? [];
+  const accounts = useQuery(
+    api.agent.listClaudeAccounts,
+    token && executor === "claude" ? { sessionToken: token } : "skip",
+  );
+  const meta = EXECUTOR_META[executor];
+  const acctId = value.claudeAccount || accounts?.defaultAccount || "";
+  const acct = accounts?.accounts.find((a) => a.id === acctId);
+  const folder = value.customMode
+    ? value.customFolder.split(/[\\/]/).filter(Boolean).pop()
+    : workspaces.find((w) => w._id === value.workspaceId)?.label;
+  const parts = [
+    executor === "claude" && acct ? acct.label : "",
+    value.model ? agentModelLabel(value.model) : "modelo default",
+    value.taskType ? TASK_TYPE_META[value.taskType].label : "",
+    folder ?? "",
+    AUTONOMY_META[value.autonomy].label,
+    value.planMode ? "Plan primero" : "",
+    value.notifyWhatsapp !== "off" ? `WhatsApp: ${NOTIFY_META[value.notifyWhatsapp].label.toLowerCase()}` : "",
+  ].filter(Boolean);
+  return (
+    <button
+      type="button"
+      onClick={onEdit}
+      aria-expanded={false}
+      className="flex w-full items-start gap-2.5 rounded-el border-el border-line px-3 py-2.5 text-left transition-colors hover:bg-panel2"
+    >
+      <meta.Icon className={cn("mt-0.5 h-4 w-4 shrink-0", meta.color)} />
+      <span className="min-w-0 flex-1 text-sm text-ink">
+        <span className="font-medium">{meta.label}</span>
+        <span className="text-mute"> · {parts.join(" · ")}</span>
+      </span>
+      <span className="shrink-0 pt-0.5 text-xs font-medium text-accent">Editar</span>
+    </button>
   );
 }
 
@@ -737,8 +767,10 @@ export function AgentModelSelect({
         <div
           role="radiogroup"
           aria-label="Esfuerzo"
-          className="inline-flex rounded-el border-el border-line p-0.5"
+          title="Esfuerzo de razonamiento del modelo"
+          className="inline-flex items-center rounded-el border-el border-line p-0.5"
         >
+          <span className="px-1.5 text-[11px] text-faint">Esfuerzo</span>
           {CLAUDE_EFFORTS.map((e) => {
             // Id sin sufijo (viejo/custom): ninguno activo — no viaja --effort.
             const active = effort === e;
@@ -750,18 +782,18 @@ export function AgentModelSelect({
                 aria-checked={active}
                 onClick={() => onChange(composeClaudeModel(base, e))}
                 className={cn(
-                  "rounded-[calc(var(--radius)-2px)] px-2.5 py-1 text-xs font-medium transition-colors",
+                  "rounded-[calc(var(--radius)-2px)] px-2.5 py-1.5 text-xs font-medium transition-colors",
                   active ? "bg-orange-500/10 text-ink" : "text-mute hover:text-ink",
                 )}
               >
-                Esfuerzo {CLAUDE_EFFORT_LABEL[e].toLowerCase()}
+                {CLAUDE_EFFORT_LABEL[e]}
               </button>
             );
           })}
         </div>
       )}
       {effort && !(CLAUDE_EFFORTS as readonly string[]).includes(effort) && (
-        <span className="text-[10px] text-faint">esfuerzo {CLAUDE_EFFORT_LABEL[effort] ?? effort}</span>
+        <span className="text-[11px] text-faint">esfuerzo {CLAUDE_EFFORT_LABEL[effort] ?? effort}</span>
       )}
     </div>
   );
@@ -841,12 +873,12 @@ function ClaudeAccountPicker({
                 />
                 {a.label}
                 {a.id === defaultId && (
-                  <span className="rounded-full border border-line px-1.5 text-[9px] font-medium text-faint">
+                  <span className="rounded-full border border-line px-1.5 text-[11px] font-medium text-faint">
                     default
                   </span>
                 )}
               </span>
-              <span className="truncate text-[10px] leading-snug text-mute">
+              <span className="truncate text-[11px] leading-snug text-mute">
                 {!known
                   ? "sin verificar"
                   : a.loggedIn
@@ -860,7 +892,7 @@ function ClaudeAccountPicker({
         })}
       </div>
 
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-faint">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-mute">
         <span>
           {value ? "Cuenta fija para esta tarea." : `Usa la default (${current?.label ?? "—"}).`}
           {lastCheck ? ` Verificado ${formatAgo(lastCheck)}.` : ""}
@@ -896,7 +928,7 @@ function ClaudeAccountPicker({
       </div>
 
       {current && current.loggedIn === false && (
-        <div className="flex flex-wrap items-center gap-2 rounded-el border-el border-red-500/40 bg-red-500/5 p-2 text-[11px] text-ink">
+        <div className="flex flex-wrap items-center gap-2 rounded-el border-el border-red-500/40 bg-red-500/5 p-2 text-xs text-ink">
           <span className="flex-1">
             La cuenta {current.label} no tiene sesión iniciada: la tarea no se lanzará hasta que inicies sesión.
           </span>
@@ -913,7 +945,7 @@ function ClaudeAccountPicker({
       )}
 
       {(!bridgeActive || stale) && (
-        <p className="text-[10px] leading-snug text-amber-600 dark:text-amber-400">
+        <p className="text-[11px] leading-snug text-amber-600 dark:text-amber-400">
           {!bridgeActive
             ? "Puente apagado: no se puede confirmar la sesión. Se verifica de nuevo al lanzar."
             : "Estado sin verificar hace rato: pulsa Verificar. Igual se verifica al lanzar."}

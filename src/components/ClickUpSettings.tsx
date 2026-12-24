@@ -276,7 +276,7 @@ export function ClickUpSettings({ open, onClose, onGoToSync }: ClickUpSettingsPr
                             Modo desarrollo — ClickUp desactivado
                           </p>
                           <p className="mt-0.5 opacity-90">
-                            Las tareas que crees o edites acá{" "}
+                            Las tareas que crees o edites aquí{" "}
                             <strong>no se envían a ClickUp</strong>, para no
                             ensuciar el workspace compartido.
                           </p>
@@ -439,8 +439,8 @@ export function ClickUpSettings({ open, onClose, onGoToSync }: ClickUpSettingsPr
                     </p>
                     <p className="mt-0.5 text-xs text-mute">
                       Elige qué carpetas, proyectos o tareas quieres importar y
-                      mantener sincronizadas. Explorás el árbol de ClickUp y
-                      marcás qué traer.
+                      mantener sincronizadas. Exploras el árbol de ClickUp y
+                      marcas qué traer.
                     </p>
                     <button
                       onClick={() => {

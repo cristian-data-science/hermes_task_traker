@@ -95,3 +95,46 @@ export function parseTaskDates(
     return true;
   });
 }
+
+const DAY_MS = 86_400_000;
+
+export interface DueInfo {
+  /** Texto corto: "hoy", "mañana", "hace 3 d", "vie 26 dic". */
+  label: string;
+  /** Días que faltan (negativo = vencida). null si el texto no es una fecha. */
+  days: number | null;
+}
+
+/** Una sola fecha → texto corto; varias o texto libre → tal cual se escribió. */
+export function describeSchedule(raw: string): string {
+  return parseTaskDates(raw).length === 1 ? (describeDue(raw)?.label ?? raw) : raw;
+}
+
+/**
+ * Convierte la fecha de entrega (texto libre) en algo que se lee de un
+ * vistazo. Lo que no se reconoce como fecha se muestra tal cual.
+ */
+export function describeDue(raw: string | undefined | null): DueInfo | null {
+  const text = raw?.trim();
+  if (!text || text.toLowerCase() === "por definir") return null;
+  // Con varias fechas ("29 y 30 de julio") manda la última: ese es el plazo.
+  const last = parseTaskDates(text).sort((a, b) => a.getTime() - b.getTime()).pop();
+  if (!last) return { label: text, days: null };
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  // round: absorbe la hora de diferencia de los cambios de horario.
+  const days = Math.round((last.getTime() - today.getTime()) / DAY_MS);
+  if (days === 0) return { label: "hoy", days };
+  if (days === 1) return { label: "mañana", days };
+  if (days === -1) return { label: "ayer", days };
+  if (days < 0 && days > -30) return { label: `hace ${-days} d`, days };
+  const label = last
+    .toLocaleDateString("es-CL", {
+      ...(days > 0 && days < 60 ? { weekday: "short" } : {}),
+      day: "numeric",
+      month: "short",
+      ...(last.getFullYear() !== today.getFullYear() ? { year: "numeric" } : {}),
+    })
+    .replace(/[.,]/g, "");
+  return { label, days };
+}

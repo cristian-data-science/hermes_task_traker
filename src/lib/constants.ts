@@ -134,7 +134,7 @@ export const AUTONOMY_META: Record<
 > = {
   escenario: {
     label: "Escenario",
-    desc: "Solo prepara bases: plan, stubs, rama o backup. Seguís pilotando vos.",
+    desc: "Solo prepara bases: plan, stubs, rama o backup. Tú sigues al mando.",
     Icon: Compass,
   },
   supervisado: {
@@ -291,12 +291,12 @@ export const STATUS_META: Record<
   },
 };
 
-/** Orden de columnas en el Kanban. */
+/** Orden de columnas en el Kanban: lo vivo primero, el registro al final. */
 export const KANBAN_COLUMNS: Status[] = [
   "urgente",
   "en-curso",
   "pendiente",
   "programado",
-  "completado",
   "standby",
+  "completado",
 ];

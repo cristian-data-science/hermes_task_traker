@@ -972,7 +972,7 @@ export function AgentRunsPanel({
                   </p>
                   <p className="mt-1 text-[11px] text-mute">
                     Corre en modo de solo lectura: no ejecuta ni modifica nada.
-                    Al terminar verás su plan acá (pasos + detalle) para aprobar
+                    Al terminar verás su plan aquí (pasos + detalle) para aprobar
                     o pedir cambios antes de que toque una sola línea.
                   </p>
                 </div>
@@ -1250,7 +1250,7 @@ export function AgentRunsPanel({
                       {run.sessionId && (
                         <span
                           className="inline-flex items-center gap-1"
-                          title={`La lista de sesiones del desktop se refresca al reiniciarlo o cambiar de workspace; para abrirla ya mismo, reanudá con este id${
+                          title={`La lista de sesiones del desktop se refresca al reiniciarlo o cambiar de workspace; para abrirla ya mismo, reanuda con este id${
                             run.agent === "claude" ? " (claude --resume <id>)" : " (/resume <id> en ZCode)"
                           }`}
                         >

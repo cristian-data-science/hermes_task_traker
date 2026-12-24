@@ -1,23 +1,9 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { motion, AnimatePresence } from "framer-motion";
-import {
-  DndContext,
-  PointerSensor,
-  KeyboardSensor,
-  useSensor,
-  useSensors,
-  closestCenter,
-  type DragEndEvent,
-} from "@dnd-kit/core";
-import {
-  SortableContext,
-  sortableKeyboardCoordinates,
-  verticalListSortingStrategy,
-} from "@dnd-kit/sortable";
+import { arrayMove } from "@dnd-kit/sortable";
 import {
   X,
-  Plus,
   Trash2,
   Loader2,
   Check,
@@ -26,7 +12,9 @@ import {
   Unlink,
   Maximize2,
   Minimize2,
+  MoreHorizontal,
   Zap,
+  type LucideIcon,
 } from "lucide-react";
 import toast from "react-hot-toast";
 import { startOfDay } from "date-fns";
@@ -47,11 +35,14 @@ import {
 } from "../lib/constants";
 import { cn } from "../lib/utils";
 import { SUPER_URGENT_ENABLED, AGENT_UI_ENABLED } from "../lib/utils";
-import { SubtaskItem } from "./SubtaskItem";
+import { ChecklistField } from "./ChecklistField";
+import type { ChecklistItem } from "./SubtaskItem";
 import { DatePicker } from "./DatePicker";
 import { ClickUpDestinationPicker } from "./ClickUpDestinationPicker";
 import {
+  AgentConfigSummary,
   AgentDelegationSection,
+  BridgeStatusLine,
   EMPTY_AGENT_CONFIG,
   agentConfigFromTask,
   type AgentConfig,
@@ -67,26 +58,123 @@ import { useAuth } from "../hooks/useAuth";
 import { isMobileLike } from "../hooks/usePwaInstall";
 
 /**
- * Sección del modal: título en tipografía display (no otra etiqueta en
- * mayúsculas: esas quedan para los campos) y separación por línea fina.
+ * Bloque del modal. Escala tipográfica única del modal (4 pasos):
+ *  16px título · 14px inputs/cuerpo · 12px etiquetas y controles · 11px ayuda.
+ * El encabezado de bloque es el ÚNICO texto en versalitas; los campos usan
+ * FieldLabel (12px, sin mayúsculas).
  */
 function ModalSection({
   title,
   aside,
+  className,
   children,
 }: {
   title: string;
   aside?: ReactNode;
+  className?: string;
   children: ReactNode;
 }) {
   return (
-    <section className="border-t border-line pt-5 first:border-t-0 first:pt-0">
-      <div className="mb-3 flex items-center justify-between gap-2">
-        <h3 className="font-display text-sm font-semibold text-ink">{title}</h3>
+    <section className={cn("space-y-3", className)}>
+      <div className="flex min-h-6 items-center justify-between gap-2 border-b border-line pb-1.5">
+        <h3 className="text-xs font-semibold uppercase tracking-[0.08em] text-mute">{title}</h3>
         {aside}
       </div>
-      <div className="space-y-4">{children}</div>
+      {children}
     </section>
+  );
+}
+
+function FieldLabel({ htmlFor, children }: { htmlFor?: string; children: ReactNode }) {
+  return (
+    <label htmlFor={htmlFor} className="mb-1 block text-xs font-medium text-mute">
+      {children}
+    </label>
+  );
+}
+
+/**
+ * Menú ⋯ del encabezado: acciones poco frecuentes o destructivas (imprevisto,
+ * desvincular, eliminar) fuera del pie, que queda solo con Cancelar/Guardar.
+ */
+function MoreMenu({
+  items,
+  disabled,
+}: {
+  items: Array<{
+    label: string;
+    Icon: LucideIcon;
+    onSelect: () => void;
+    title?: string;
+    danger?: boolean;
+    separated?: boolean;
+  }>;
+  disabled?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+    };
+    // Captura: Escape cierra el menú sin cerrar el modal.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey, true);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey, true);
+    };
+  }, [open]);
+  return (
+    <div ref={ref} className="relative shrink-0">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        disabled={disabled}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label="Más acciones"
+        title="Más acciones"
+        className="rounded-el p-1.5 text-faint transition-colors hover:bg-panel2 hover:text-ink disabled:opacity-50"
+      >
+        <MoreHorizontal className="h-5 w-5" />
+      </button>
+      {open && (
+        <div
+          role="menu"
+          className="absolute right-0 top-full z-20 mt-1 w-60 overflow-hidden rounded-el border-el border-line bg-panel py-1 shadow-el-lg"
+        >
+          {items.map((it) => (
+            <div key={it.label}>
+              {it.separated && <div role="separator" className="my-1 border-t border-line" />}
+              <button
+                type="button"
+                role="menuitem"
+                title={it.title}
+                onClick={() => {
+                  setOpen(false);
+                  it.onSelect();
+                }}
+                className={cn(
+                  "flex w-full items-center gap-2.5 px-3 py-2 text-left text-sm transition-colors hover:bg-panel2",
+                  it.danger ? "text-danger" : "text-ink",
+                )}
+              >
+                <it.Icon className="h-4 w-4 shrink-0" />
+                {it.label}
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -132,15 +220,6 @@ export function TaskModal({
   const removeSub = useMutation(api.subtasks.remove);
   const reorderSub = useMutation(api.subtasks.reorder);
 
-  // Sensores para el drag de sub-tareas (activación por desplazamiento
-  // para no interferir con el click del checkbox/eliminar).
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
-    useSensor(KeyboardSensor, {
-      coordinateGetter: sortableKeyboardCoordinates,
-    }),
-  );
-
   // Estado del form
   const [title, setTitle] = useState("");
   // Si el área por defecto está oculta, caer a la primera visible.
@@ -170,6 +249,9 @@ export function TaskModal({
   const [superUrgent, setSuperUrgent] = useState(false);
   const [saving, setSaving] = useState(false);
   const [newSub, setNewSub] = useState("");
+  // Checklist de una tarea NUEVA: vive aquí hasta que exista a quién colgarlo.
+  const [draftSubs, setDraftSubs] = useState<ChecklistItem[]>([]);
+  const draftSeq = useRef(0);
   const [clickupParentId, setClickupParentId] = useState<string | undefined>(
     undefined,
   );
@@ -181,6 +263,8 @@ export function TaskModal({
   const [agentCfg, setAgentCfg] = useState<AgentConfig>(EMPTY_AGENT_CONFIG);
   // Panel de corridas del agente (solo edición de una tarea delegada).
   const [runsOpen, setRunsOpen] = useState(false);
+  // Delegación desplegada ("Editar" del resumen) para ESTA tarea (ctxKey).
+  const [agentExpandedKey, setAgentExpandedKey] = useState<string | null>(null);
   // Respuesta de correo con el agente: indicación que viaja como followUp
   // del despacho (el contexto va en delegCtx → contextPaths).
   const [correoInstruccion, setCorreoInstruccion] = useState("");
@@ -189,8 +273,8 @@ export function TaskModal({
   const [delegCtx, setDelegCtx] = useState<ContextPaths>(EMPTY_CONTEXT);
 
   // Cargar datos solo cuando CAMBIA el contexto (otra tarea, o editar↔nueva),
-  // no cada vez que se reabre el modal. Así, si lo cerrás por misclic mientras
-  // escribías y lo volvés a abrir, lo que tenías sigue ahí.
+  // no cada vez que se reabre el modal. Así, si lo cierras por misclic mientras
+  // escribías y lo vuelves a abrir, lo que tenías sigue ahí.
   // Clave de contexto: task id (o "new" si es creación) + defaults.
   const ctxKey = task ? task._id : `new:${defaultArea}:${defaultStatus}`;
   const lastCtx = useRef<string | null>(null);
@@ -199,6 +283,8 @@ export function TaskModal({
   // una sola vez al montar, así que montarlo antes de tiempo lo dejaría en
   // "Mesa Técnica" aunque la tarea tenga destino de proyecto.
   const [hydratedKey, setHydratedKey] = useState<string | null>(null);
+  /** Sube con "Vaciar": vuelve a cargar los valores iniciales. */
+  const [resetCount, setResetCount] = useState(0);
   useEffect(() => {
     if (!open) return;
     // Si el contexto no cambió (reapertura del mismo modal tras un misclic),
@@ -269,10 +355,12 @@ export function TaskModal({
       setDelegCtx(EMPTY_CONTEXT);
     }
     setNewSub("");
+    setDraftSubs([]);
     setHydratedKey(ctxKey);
-  }, [open, task, defaultArea, defaultStatus, ctxKey]);
+  }, [open, task, defaultArea, defaultStatus, ctxKey, resetCount]);
 
   async function handleSave() {
+    if (saving) return;
     if (!title.trim()) {
       toast.error("El título es obligatorio");
       return;
@@ -317,6 +405,8 @@ export function TaskModal({
       }
     }
     setSaving(true);
+    // Un paso escrito sin Enter también cuenta.
+    const pendingSub = newSub.trim() ? [newSub.trim()] : [];
     try {
       // ¿Cambió el destino ClickUp respecto al guardado? (parent o list)
       const destinationChanged =
@@ -334,7 +424,12 @@ export function TaskModal({
         notes: notes.trim() || blank,
         estimate: estimate.trim() || blank,
         dueDate: dueDate.trim() || blank,
-        progress: progress === "" ? undefined : Number(progress),
+        // Sin cambios no se manda: marcar el checklist puede haberla movido en
+        // el servidor mientras el modal seguía con el valor de la apertura.
+        progress:
+          progress === "" || progress === task?.progress
+            ? undefined
+            : Number(progress),
         standbyFrom: standbyFrom.trim() || blank,
         standbyUntil: standbyUntil.trim() || blank,
         scheduledDates: scheduledDates.trim() || blank,
@@ -416,10 +511,13 @@ export function TaskModal({
       };
       if (isEdit && task) {
         await updateTask({ id: task._id, sessionToken: token!, ...payload });
-        toast.success("Tarea actualizada");
+        reportChecklist("Tarea actualizada", await saveChecklist(task._id, pendingSub));
       } else {
-        await createTask({ sessionToken: token!, ...payload });
-        toast.success("Tarea creada");
+        const id = await createTask({ sessionToken: token!, ...payload });
+        reportChecklist(
+          "Tarea creada",
+          await saveChecklist(id, [...draftSubs.map((s) => s.title), ...pendingSub]),
+        );
       }
       // La indicación de la respuesta del correo ya viajó en el guardado:
       // no dejarla pegada para el próximo contexto (siempre parte nueva).
@@ -439,7 +537,7 @@ export function TaskModal({
 
   /**
    * Corta la conexión con ClickUp: la tarea se queda en el tablero pero deja
-   * de sincronizarse, y a partir de acá eliminarla NO la borra en ClickUp.
+   * de sincronizarse, y a partir de aquí eliminarla NO la borra en ClickUp.
    * No manda nada a ClickUp: allá queda intacta.
    */
   async function handleDetach() {
@@ -449,7 +547,7 @@ export function TaskModal({
         `¿Desvincular "${task.title}" de ClickUp?\n\n` +
           `• La tarea sigue en el Kanban, pero deja de sincronizarse.\n` +
           `• En ClickUp NO se toca nada: queda tal cual está.\n` +
-          `• A partir de ahora, eliminarla acá NO la borra en ClickUp.\n\n` +
+          `• A partir de ahora, eliminarla aquí NO la borra en ClickUp.\n\n` +
           `Para volver a vincularla habría que importarla de nuevo.`,
       )
     )
@@ -523,31 +621,124 @@ export function TaskModal({
     }
   }
 
-  async function handleAddSub() {
-    if (!task || !newSub.trim()) return;
-    await createSub({ taskId: task._id, title: newSub.trim(), sessionToken: token! });
-    setNewSub("");
+  /**
+   * Guarda pasos del checklist y devuelve los que no se pudieron guardar. En
+   * serie: el servidor numera cada uno según los que ya existen.
+   */
+  async function saveChecklist(
+    taskId: Doc<"tasks">["_id"],
+    titles: string[],
+  ): Promise<string[]> {
+    const failed: string[] = [];
+    for (const title of titles) {
+      try {
+        await createSub({ taskId, title, sessionToken: token! });
+      } catch (err) {
+        if (import.meta.env.DEV) console.error("[subtask create]", err);
+        failed.push(title);
+      }
+    }
+    return failed;
   }
 
-  /** Reordena sub-tareas al soltar el drag. */
-  async function handleSubDragEnd(e: DragEndEvent) {
-    const { active, over } = e;
-    if (!over || active.id === over.id) return;
-    const ordered = subtasks ?? [];
-    const fromIdx = ordered.findIndex((s) => s._id === active.id);
-    const toIdx = ordered.findIndex((s) => s._id === over.id);
-    if (fromIdx < 0 || toIdx < 0) return;
-    try {
-      await reorderSub({
-        id: active.id as Doc<"subtasks">["_id"],
-        newOrder: toIdx,
-        sessionToken: token!,
-      });
-    } catch (err) {
+  function reportChecklist(success: string, failed: string[]) {
+    if (failed.length === 0) toast.success(success);
+    else
+      toast.error(
+        `${success}, pero no se guardaron estos pasos del checklist: ${failed.join(" · ")}`,
+        { duration: 15_000 },
+      );
+  }
+
+  async function handleAddSubs(titles: string[]) {
+    if (!task) {
+      setDraftSubs((prev) => [
+        ...prev,
+        ...titles.map((title) => ({
+          _id: `borrador-${draftSeq.current++}` as ChecklistItem["_id"],
+          title,
+          done: false,
+        })),
+      ]);
+      return;
+    }
+    const failed = await saveChecklist(task._id, titles);
+    if (failed.length === 0) return;
+    toast.error("No se pudo agregar al checklist");
+    // Devolver el texto para reintentar, sin pisar lo que se haya escrito.
+    if (failed.length === 1) setNewSub((now) => now || failed[0]);
+  }
+
+  function handleToggleSub(id: ChecklistItem["_id"]) {
+    toggleSub({ id, sessionToken: token! }).catch(() =>
+      toast.error("No se pudo marcar el paso"),
+    );
+  }
+
+  function handleRemoveSub(id: ChecklistItem["_id"]) {
+    if (!task) {
+      setDraftSubs((prev) => prev.filter((s) => s._id !== id));
+      return;
+    }
+    removeSub({ id, sessionToken: token! }).catch(() =>
+      toast.error("No se pudo eliminar el paso"),
+    );
+  }
+
+  function handleMoveSub(from: number, to: number) {
+    if (!task) {
+      setDraftSubs((prev) => arrayMove(prev, from, to));
+      return;
+    }
+    const id = subtasks?.[from]?._id;
+    if (!id) return;
+    reorderSub({ id, newOrder: to, sessionToken: token! }).catch((err) => {
       if (import.meta.env.DEV) console.error("[subtask reorder]", err);
       toast.error("No se pudo reordenar");
-    }
+    });
   }
+
+  /** Descarta el borrador de la tarea nueva (cerrar el modal lo conserva). */
+  function handleClearDraft() {
+    lastCtx.current = null;
+    setResetCount((n) => n + 1);
+  }
+
+  // Atajos del modal. Los menús y calendarios abiertos frenan Escape antes de
+  // que llegue hasta aquí.
+  const onKey = useRef<(e: KeyboardEvent) => void>(() => {});
+  onKey.current = (e) => {
+    if (runsOpen || e.defaultPrevented) return;
+    if (e.key === "Escape") onClose();
+    else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      void handleSave();
+    }
+  };
+  useEffect(() => {
+    if (!open) return;
+    const listener = (e: KeyboardEvent) => onKey.current(e);
+    document.addEventListener("keydown", listener);
+    return () => document.removeEventListener("keydown", listener);
+  }, [open]);
+
+  // Resumen plegado del agente: solo al EDITAR una tarea ya delegada al mismo
+  // agente (en la mayoría de las ediciones no se toca la delegación). La
+  // clave por tarea hace que se vuelva a plegar al abrir otra.
+  const agentCollapsed =
+    isEdit &&
+    !!task?.agentState &&
+    isDelegatedExecutor(executor) &&
+    executor === task.executor &&
+    agentExpandedKey !== ctxKey;
+  const checklist: ChecklistItem[] = isEdit ? (subtasks ?? []) : draftSubs;
+  const subDone = checklist.filter((s) => s.done).length;
+  const hasDraft =
+    !isEdit && !!(title.trim() || notes.trim() || newSub.trim() || draftSubs.length);
+  const agentMeta =
+    isEdit && task?.agentState && isDelegatedExecutor(executor) && AGENT_UI_ENABLED
+      ? AGENT_STATE_META[task.agentState as AgentState]
+      : undefined;
 
   return (
     <AnimatePresence>
@@ -557,44 +748,111 @@ export function TaskModal({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 p-0 backdrop-blur-sm sm:items-center sm:p-4"
-          onClick={onClose}
+          // mousedown y no click: soltar fuera una selección de texto cerraba.
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) onClose();
+          }}
         >
           <motion.div
             initial={{ opacity: 0, y: 48, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 24, scale: 0.98 }}
             transition={{ type: "spring", stiffness: 340, damping: 30 }}
-            onClick={(e) => e.stopPropagation()}
-            className="flex max-h-[94dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl border-el border-line bg-panel shadow-el-lg sm:max-h-[92vh] sm:rounded-el-lg"
+            role="dialog"
+            aria-modal="true"
+            aria-label={isEdit ? "Editar tarea" : "Nueva tarea"}
+            className="flex max-h-[94dvh] w-full max-w-2xl lg:max-w-[60rem] flex-col overflow-hidden rounded-t-2xl border-el border-line bg-panel shadow-el-lg sm:max-h-[92vh] sm:rounded-el-lg"
           >
-            {/* Header */}
-            <div className="flex items-center justify-between border-b border-line px-4 py-3.5 sm:px-5 sm:py-4">
-              <h2 className="font-display text-lg font-semibold text-ink">
+            {/* Header: título + estado del agente (acceso a corridas) + ⋯ + cerrar. */}
+            <div className="relative flex items-center gap-2 border-b border-line px-4 py-3 sm:px-5">
+              <h2 className="min-w-0 flex-1 truncate font-display text-base font-semibold text-ink">
                 {isEdit ? "Editar tarea" : "Nueva tarea"}
               </h2>
+              {agentMeta && (
+                <button
+                  type="button"
+                  onClick={() => setRunsOpen(true)}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-full border-el px-2.5 py-1 text-xs font-medium text-ink transition-colors hover:bg-panel2"
+                  style={{
+                    borderColor: `color-mix(in srgb, ${agentMeta.tone ?? "var(--border)"} 55%, transparent)`,
+                  }}
+                  title="Ver corridas y acciones del agente"
+                >
+                  <span className="h-1.5 w-1.5 rounded-full" style={{ background: agentMeta.tone }} />
+                  {agentMeta.label}
+                  <span className="hidden text-mute sm:inline">· Corridas →</span>
+                </button>
+              )}
+              {isEdit && task && (
+                <MoreMenu
+                  disabled={saving}
+                  items={[
+                    {
+                      label: "Convertir en imprevisto",
+                      Icon: Zap,
+                      title: "La tarea sale del tablero (y de ClickUp) y pasa a ser un imprevisto de hoy en el panel Hoy.",
+                      onSelect: handleConvertToImprevisto,
+                    },
+                    ...(task.clickupId && !task.clickupDetached
+                      ? [
+                          {
+                            label: "Desvincular de ClickUp",
+                            Icon: Unlink,
+                            title: "Corta la conexión con ClickUp. La tarea sigue en el tablero; allá no se toca nada.",
+                            onSelect: handleDetach,
+                          },
+                        ]
+                      : []),
+                    {
+                      label: "Eliminar",
+                      Icon: Trash2,
+                      danger: true,
+                      separated: true,
+                      title:
+                        task.clickupId && !task.clickupDetached
+                          ? "Elimina la tarea aquí Y en ClickUp"
+                          : "Elimina la tarea solo del tablero",
+                      onSelect: handleDelete,
+                    },
+                  ]}
+                />
+              )}
               <button
                 onClick={onClose}
-                className="rounded-el p-1.5 text-faint transition-colors hover:bg-panel2 hover:text-ink"
+                aria-label="Cerrar"
+                className="shrink-0 rounded-el p-1.5 text-faint transition-colors hover:bg-panel2 hover:text-ink"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            {/* Body (scrollable): secciones por DIMENSIÓN, en el orden en que
-                se piensa una tarea — qué es → cuándo/para quién → quién la
-                ejecuta y cómo → sincronización → seguimiento. */}
-            <div className="flex-1 space-y-6 overflow-y-auto px-4 py-4 sm:px-5">
-              {/* ===== Tarea: qué hay que hacer ===== */}
-              <ModalSection title="Tarea">
-                {/* Área y Estado primero (pedido de Cris): clasificar antes
-                    de escribir; luego título y notas, y el agente después. */}
-                <div>
-                  <p className="label">Área</p>
+            {/* Body. En escritorio, dos columnas: a la izquierda lo que se
+                escribe (qué, checklist, encargo al agente) y a la derecha lo
+                que se elige (cuándo, quién, ClickUp). En pantallas chicas las
+                columnas se disuelven (`contents`) y manda `order`. */}
+            <div className="flex flex-1 flex-col gap-6 overflow-y-auto px-4 py-5 sm:px-5 lg:grid lg:grid-cols-[minmax(0,1fr)_21rem] lg:gap-0">
+              <div className="contents lg:block lg:space-y-6 lg:pr-6">
+              {/* ===== Qué: título, clasificación y notas (sin encabezado) ===== */}
+              <div className="order-1 space-y-3">
+                {/* En teléfono el teclado NO se abre solo: solo al tocar una
+                    caja de texto. Desktop conserva el autofocus. */}
+                <input
+                  id="task-title"
+                  autoFocus={!isMobileLike()}
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder="¿Qué hay que hacer?"
+                  aria-label="Título"
+                  aria-required
+                  className="input text-base font-medium"
+                />
+
+                {/* Área · Estado · Súper urgente en una sola fila. */}
+                <div className="flex flex-wrap items-stretch gap-2">
                   <div
                     role="radiogroup"
                     aria-label="Área"
-                    className="grid gap-1"
-                    style={{ gridTemplateColumns: `repeat(${visibleAreas.length}, minmax(0, 1fr))` }}
+                    className="flex min-w-[15rem] flex-[2] rounded-el border-el border-line p-0.5"
                   >
                     {visibleAreas.map((a) => {
                       const meta = AREA_META[a];
@@ -610,33 +868,27 @@ export function TaskModal({
                             {
                               "--tone": meta.tone,
                               ...(active
-                                ? {
-                                    borderColor: "var(--tone)",
-                                    background: "color-mix(in srgb, var(--tone) 12%, transparent)",
-                                  }
+                                ? { background: "color-mix(in srgb, var(--tone) 14%, transparent)" }
                                 : {}),
                             } as CSSProperties
                           }
                           className={cn(
-                            "flex items-center justify-center gap-1.5 rounded-el border-el px-2 py-2 text-xs font-medium transition-colors",
-                            active ? "text-ink" : "border-line text-mute hover:bg-panel2",
+                            "flex flex-1 items-center justify-center gap-1.5 rounded-[calc(var(--radius)-2px)] px-2 py-1.5 text-xs font-medium transition-colors",
+                            active ? "text-ink" : "text-mute hover:text-ink",
                           )}
                         >
-                          <meta.Icon className="h-4 w-4" style={active ? { color: "var(--tone)" } : undefined} />
+                          <meta.Icon className="h-3.5 w-3.5" style={active ? { color: "var(--tone)" } : undefined} />
                           {meta.label}
                         </button>
                       );
                     })}
                   </div>
-                </div>
-
-                <div>
-                  <label className="label" htmlFor="task-status">Estado</label>
                   <select
                     id="task-status"
+                    aria-label="Estado"
                     value={status}
                     onChange={(e) => setStatus(e.target.value as Status)}
-                    className="input"
+                    className="input min-w-[9rem] flex-1 py-1.5"
                   >
                     {STATUSES.map((s) => (
                       <option key={s} value={s}>
@@ -644,131 +896,199 @@ export function TaskModal({
                       </option>
                     ))}
                   </select>
-                </div>
-
-                <div>
-                  <label className="label" htmlFor="task-title">Título *</label>
-                  {/* En teléfono el teclado NO se abre solo: solo al tocar una
-                      caja de texto. Desktop conserva el autofocus. */}
-                  <input
-                    id="task-title"
-                    autoFocus={!isMobileLike()}
-                    value={title}
-                    onChange={(e) => setTitle(e.target.value)}
-                    placeholder="¿Qué hay que hacer?"
-                    className="input text-base"
-                  />
+                  {/* Súper urgente: capa de visualización por encima de todo.
+                      Solo versión web: en el APK el control no se muestra (y el
+                      valor hidratado igual se reenvía al guardar). */}
+                  {SUPER_URGENT_ENABLED && (
+                    <button
+                      type="button"
+                      onClick={() => setSuperUrgent((v) => !v)}
+                      aria-pressed={superUrgent}
+                      aria-label="Súper urgente"
+                      title="Súper urgente: ignora los filtros del tablero, siempre visible y primera, con borde holográfico"
+                      style={
+                        {
+                          "--tone": "var(--status-urgente)",
+                          ...(superUrgent
+                            ? {
+                                borderColor: "color-mix(in srgb, var(--status-urgente) 55%, transparent)",
+                                color: "var(--tone)",
+                              }
+                            : {}),
+                        } as CSSProperties
+                      }
+                      className={cn(
+                        "relative grid w-10 shrink-0 place-items-center overflow-hidden rounded-el border-el transition-colors",
+                        superUrgent ? "bg-panel2" : "border-line text-faint hover:bg-panel2 hover:text-ink",
+                      )}
+                    >
+                      {superUrgent && <span aria-hidden className="su-ring z-[1]" />}
+                      <Zap className={cn("relative z-[1] h-4 w-4", superUrgent && "fill-current")} />
+                    </button>
+                  )}
                 </div>
 
                 {/* Notas: para una tarea delegada son las INSTRUCCIONES del
-                    agente, por eso van junto al título. Expandible (preferencia
-                    persistida en localStorage). */}
-                <div>
-                  <div className="flex items-center justify-between">
-                    <label className="label" htmlFor="task-notes">
-                      {isDelegatedExecutor(executor) ? "Instrucciones para el agente" : "Notas"}
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const next = !notesExpanded;
-                        setNotesExpanded(next);
-                        try {
-                          localStorage.setItem("hermes-notes-expanded", next ? "1" : "0");
-                        } catch {
-                          // localStorage lleno/bloqueado: la preferencia es
-                          // cosmética, no vale romper el modal por ella.
-                        }
-                      }}
-                      title={notesExpanded ? "Contraer el cuadro de notas" : "Expandir el cuadro de notas"}
-                      className="mb-1 inline-flex items-center gap-1 text-[10px] font-medium text-mute transition-colors hover:text-accent"
-                    >
-                      {notesExpanded ? <Minimize2 className="h-3 w-3" /> : <Maximize2 className="h-3 w-3" />}
-                      {notesExpanded ? "Contraer" : "Expandir"}
-                    </button>
-                  </div>
+                    agente. Expandible (preferencia persistida). */}
+                <div className="relative">
                   <textarea
                     id="task-notes"
+                    aria-label={isDelegatedExecutor(executor) ? "Instrucciones para el agente" : "Notas"}
                     value={notes}
                     onChange={(e) => setNotes(e.target.value)}
                     placeholder={
                       isDelegatedExecutor(executor)
-                        ? "Qué debe lograr, criterios de aceptación, contexto que necesita…"
-                        : "Detalles, criterios, contexto…"
+                        ? "Instrucciones para el agente: qué debe lograr, criterios de aceptación, contexto…"
+                        : "Notas: detalles, criterios, contexto…"
                     }
                     rows={notesExpanded ? 16 : 3}
-                    className="input resize-y transition-[height] duration-150"
+                    className="input resize-y pr-9 transition-[height] duration-150"
                   />
-                </div>
-
-                {/* Check "súper urgente": capa de visualización por encima de
-                    todo. Activa un preview del borde RGB que tendrá la tarjeta.
-                    Solo versión web: en el APK el control no se muestra (y el
-                    valor hidratado igual se reenvía al guardar, para no borrar
-                    una marca puesta desde la web). */}
-                {SUPER_URGENT_ENABLED && (
                   <button
                     type="button"
-                    onClick={() => setSuperUrgent((v) => !v)}
-                    aria-pressed={superUrgent}
-                    style={
-                      {
-                        "--tone": "var(--status-urgente)",
-                        ...(superUrgent
-                          ? { borderColor: "color-mix(in srgb, var(--status-urgente) 55%, transparent)" }
-                          : {}),
-                      } as CSSProperties
-                    }
-                    className={cn(
-                      "relative flex w-full items-center gap-2.5 overflow-hidden rounded-el border-el px-2.5 py-2 text-left transition-colors",
-                      superUrgent ? "bg-panel2" : "border-line hover:bg-panel2",
-                    )}
-                  >
-                    {/* Preview del aro holográfico que llevará la tarjeta. */}
-                    {superUrgent && <span aria-hidden className="su-ring z-[1]" />}
-                    <span
-                      className="grid h-4 w-4 shrink-0 place-items-center rounded border-el transition-colors"
-                      style={
-                        superUrgent
-                          ? { borderColor: "var(--tone)", background: "var(--tone)", color: "var(--accent-fg)" }
-                          : { borderColor: "var(--border)", background: "var(--surface)" }
+                    onClick={() => {
+                      const next = !notesExpanded;
+                      setNotesExpanded(next);
+                      try {
+                        localStorage.setItem("hermes-notes-expanded", next ? "1" : "0");
+                      } catch {
+                        // localStorage lleno/bloqueado: la preferencia es
+                        // cosmética, no vale romper el modal por ella.
                       }
-                    >
-                      {superUrgent && <Check className="h-3 w-3" />}
-                    </span>
-                    <span className="relative z-[1] min-w-0 flex-1">
-                      <span
-                        className="flex items-center gap-1 text-xs font-semibold"
-                        style={superUrgent ? { color: "var(--tone)" } : undefined}
-                      >
-                        <Zap className="h-3 w-3" />
-                        Súper urgente
-                      </span>
-                      <span className="block text-[10px] text-faint">
-                        Ignora los filtros del tablero: siempre visible y primera, con borde holográfico RGB
-                      </span>
-                    </span>
+                    }}
+                    aria-label={notesExpanded ? "Contraer notas" : "Expandir notas"}
+                    title={notesExpanded ? "Contraer" : "Expandir"}
+                    className="absolute right-1.5 top-1.5 rounded p-1 text-faint transition-colors hover:bg-panel2 hover:text-ink"
+                  >
+                    {notesExpanded ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
                   </button>
-                )}
+                </div>
+              </div>
+
+              <ModalSection
+                title="Checklist"
+                className="order-2"
+                aside={
+                  checklist.length > 0 && (
+                    <span className="text-[11px] tabular-nums text-mute">
+                      {isEdit ? `${subDone}/${checklist.length}` : checklist.length}
+                    </span>
+                  )
+                }
+              >
+                <ChecklistField
+                  items={checklist}
+                  draft={newSub}
+                  onDraftChange={setNewSub}
+                  onAdd={(titles) => void handleAddSubs(titles)}
+                  onToggle={isEdit ? handleToggleSub : undefined}
+                  onRemove={handleRemoveSub}
+                  onMove={handleMoveSub}
+                />
               </ModalSection>
 
-              {/* ===== Planificación: cuándo y con qué contexto ===== */}
-              <ModalSection title="Planificación">
-                <div>
-                  <label className="label">Fecha de entrega</label>
-                  <DatePicker
-                    value={dueDate}
-                    onChange={setDueDate}
-                    placeholder="2026-07-29, mañana…"
-                    label="Calendario de fecha de entrega"
-                  />
+              {/* ===== Cómo trabaja el agente (plegado al editar una tarea ya
+                  delegada) ===== */}
+              {isDelegatedExecutor(executor) && AGENT_UI_ENABLED && (
+                <div className="order-5 space-y-3">
+                  {agentCollapsed ? (
+                    <AgentConfigSummary
+                      executor={executor}
+                      value={agentCfg}
+                      onEdit={() => setAgentExpandedKey(ctxKey)}
+                    />
+                  ) : (
+                    <AgentDelegationSection
+                      value={agentCfg}
+                      onChange={setAgentCfg}
+                      area={area}
+                      executor={executor}
+                      correoOrigen={!!task?.correoId}
+                      contextCount={delegCtx.carpetas.length + delegCtx.archivos.length}
+                      contextSlot={
+                        agentCfg.taskType === "correo" ? (
+                          <div>
+                            <textarea
+                              id="task-correo"
+                              aria-label="Respuesta del correo"
+                              value={correoInstruccion}
+                              onChange={(e) => setCorreoInstruccion(e.target.value)}
+                              rows={2}
+                              placeholder="Qué responderle, con qué datos o criterio…"
+                              className="input mb-2 resize-y"
+                            />
+                            <ContextPicker value={delegCtx} onChange={setDelegCtx} />
+                            <p className="mt-1.5 text-[11px] leading-snug text-mute">
+                              Recibe el correo completo, tu indicación y este contexto. Devuelve una propuesta: nunca envía.
+                            </p>
+                          </div>
+                        ) : (
+                          <ContextPicker value={delegCtx} onChange={setDelegCtx} />
+                        )
+                      }
+                    />
+                  )}
+                </div>
+              )}
+              </div>
+
+              <div className="contents lg:block lg:space-y-6 lg:border-l lg:border-line lg:pl-6">
+              {/* ===== Cuándo ===== */}
+              <ModalSection title="Cuándo" className="order-3">
+                <div
+                  className="grid grid-cols-2 gap-3"
+                >
+                  <div className={cn(!isEdit && "col-span-2")}>
+                    <FieldLabel>Entrega</FieldLabel>
+                    <DatePicker
+                      value={dueDate}
+                      onChange={setDueDate}
+                      placeholder="mañana, 29-jul…"
+                      label="Calendario de fecha de entrega"
+                    />
+                  </div>
+                  <div>
+                    <FieldLabel htmlFor="task-requested">Pedido por</FieldLabel>
+                    <input
+                      id="task-requested"
+                      value={requestedBy}
+                      onChange={(e) => setRequestedBy(e.target.value)}
+                      placeholder="Persona"
+                      className="input"
+                    />
+                  </div>
+                  <div>
+                    <FieldLabel htmlFor="task-estimate">Estimación</FieldLabel>
+                    <input
+                      id="task-estimate"
+                      value={estimate}
+                      onChange={(e) => setEstimate(e.target.value)}
+                      placeholder="~4 h"
+                      className="input"
+                    />
+                  </div>
+                  {isEdit && (
+                    <div>
+                      <FieldLabel htmlFor="task-progress">Progreso %</FieldLabel>
+                      <input
+                        id="task-progress"
+                        type="number"
+                        min={0}
+                        max={100}
+                        value={progress}
+                        onChange={(e) => setProgress(e.target.value === "" ? "" : Number(e.target.value))}
+                        placeholder="0"
+                        className="input"
+                      />
+                    </div>
+                  )}
                 </div>
 
-                {/* Standby (condicional al estado) */}
+                {/* Fechas que dependen del estado elegido arriba. */}
                 {(status === "standby" || standbyFrom || standbyUntil) && (
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-1">
                     <div>
-                      <label className="label">Standby desde</label>
+                      <FieldLabel>Standby desde</FieldLabel>
                       <DatePicker
                         value={standbyFrom}
                         onChange={setStandbyFrom}
@@ -777,21 +1097,19 @@ export function TaskModal({
                       />
                     </div>
                     <div>
-                      <label className="label">Pasa a pendiente el</label>
+                      <FieldLabel>Vuelve a pendiente el</FieldLabel>
                       <DatePicker
                         value={standbyUntil}
                         onChange={setStandbyUntil}
                         placeholder="29-jul-2026"
-                        label="Calendario de pasa a pendiente el"
+                        label="Calendario de vuelve a pendiente"
                       />
                     </div>
                   </div>
                 )}
-
-                {/* Programado (condicional al estado) */}
                 {(status === "programado" || scheduledDates) && (
                   <div>
-                    <label className="label" htmlFor="task-scheduled">Fechas programadas</label>
+                    <FieldLabel htmlFor="task-scheduled">Fechas programadas</FieldLabel>
                     <input
                       id="task-scheduled"
                       value={scheduledDates}
@@ -801,358 +1119,168 @@ export function TaskModal({
                     />
                   </div>
                 )}
-
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                  <div className="col-span-2 sm:col-span-1">
-                    <label className="label" htmlFor="task-requested">Solicitado por</label>
-                    <input
-                      id="task-requested"
-                      value={requestedBy}
-                      onChange={(e) => setRequestedBy(e.target.value)}
-                      placeholder="Persona / equipo"
-                      className="input"
-                    />
-                  </div>
-                  <div>
-                    <label className="label" htmlFor="task-estimate">Estimación</label>
-                    <input
-                      id="task-estimate"
-                      value={estimate}
-                      onChange={(e) => setEstimate(e.target.value)}
-                      placeholder="30 min, ~4 h…"
-                      className="input"
-                    />
-                  </div>
-                  <div>
-                    <label className="label" htmlFor="task-progress">Progreso (%)</label>
-                    <input
-                      id="task-progress"
-                      type="number"
-                      min={0}
-                      max={100}
-                      value={progress}
-                      onChange={(e) => setProgress(e.target.value === "" ? "" : Number(e.target.value))}
-                      placeholder="0–100"
-                      className="input"
-                    />
-                  </div>
-                </div>
               </ModalSection>
 
-              {/* ===== Quién la ejecuta: persona o agente (+ modelo) y, si es
-                  agente, cómo trabaja (riel de dimensiones). ===== */}
-              <ModalSection
-                title="Quién la ejecuta"
-                aside={
-                  isEdit && task?.agentState && isDelegatedExecutor(executor) && AGENT_UI_ENABLED ? (
-                    <button
-                      type="button"
-                      onClick={() => setRunsOpen(true)}
-                      className="inline-flex items-center gap-1.5 rounded-full border-el px-2 py-0.5 text-[10px] font-semibold text-ink transition-colors hover:bg-panel2"
-                      style={{
-                        borderColor: `color-mix(in srgb, ${
-                          AGENT_STATE_META[task.agentState as AgentState]?.tone ?? "var(--border)"
-                        } 55%, transparent)`,
-                      }}
-                      title="Ver corridas y acciones del agente"
-                    >
-                      <span
-                        className="h-1.5 w-1.5 rounded-full"
-                        style={{ background: AGENT_STATE_META[task.agentState as AgentState]?.tone }}
-                      />
-                      {AGENT_STATE_META[task.agentState as AgentState]?.label} · ver corridas →
-                    </button>
-                  ) : undefined
-                }
-              >
-                <div>
-                  <div>
-                    <p className="label">Ejecutor</p>
-                    <div role="radiogroup" aria-label="Ejecutor" className="grid grid-cols-2 gap-1 sm:grid-cols-4">
-                      {EXECUTORS.map((ex) => {
-                        const m = EXECUTOR_META[ex];
-                        const active = executor === ex;
-                        return (
-                          <button
-                            key={ex}
-                            type="button"
-                            role="radio"
-                            aria-checked={active}
-                            onClick={() => {
-                              if (ex === executor) return;
-                              setExecutor(ex);
-                              // Catálogos por agente: al cambiar de agente (o a
-                              // cris/claw) el modelo elegido ya no aplica.
-                              setAgentCfg((prev) => ({ ...prev, model: "" }));
-                            }}
-                            style={
-                              active
-                                ? {
-                                    borderColor: "var(--accent)",
-                                    background: "color-mix(in srgb, var(--accent) 12%, transparent)",
-                                  }
-                                : undefined
-                            }
-                            className={cn(
-                              "flex items-center justify-center gap-1.5 rounded-el border-el px-2 py-2 text-xs font-medium transition-colors",
-                              active ? "font-semibold text-ink" : "border-line text-mute hover:bg-panel2",
-                            )}
-                          >
-                            <m.Icon className={cn("h-4 w-4 shrink-0", active && m.color)} />
-                            <span className="truncate">{m.label}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                </div>
-
-                {isDelegatedExecutor(executor) && AGENT_UI_ENABLED && (
-                  <AgentDelegationSection
-                    value={agentCfg}
-                    onChange={setAgentCfg}
-                    area={area}
-                    executor={executor}
-                    correoOrigen={!!task?.correoId}
-                    contextCount={delegCtx.carpetas.length + delegCtx.archivos.length}
-                    contextSlot={
-                      agentCfg.taskType === "correo" ? (
-                        <div>
-                          <label className="label" htmlFor="task-correo">Respuesta del correo</label>
-                          <textarea
-                            id="task-correo"
-                            value={correoInstruccion}
-                            onChange={(e) => setCorreoInstruccion(e.target.value)}
-                            rows={2}
-                            placeholder="Tu indicación: qué responderle, con qué datos o criterio…"
-                            className="input mb-2 resize-y font-normal text-xs"
-                          />
-                          <ContextPicker value={delegCtx} onChange={setDelegCtx} />
-                          <p className="mt-1.5 text-[10px] leading-snug text-faint">
-                            Recibe el correo completo, tu indicación y este contexto (solo lectura).
-                            Te devuelve una propuesta para copiar y pegar: nunca envía.
-                          </p>
-                        </div>
-                      ) : (
-                        <div>
-                          <ContextPicker value={delegCtx} onChange={setDelegCtx} />
-                          <p className="mt-1 text-[10px] leading-snug text-faint">
-                            Carpetas para explorar y archivos (ej. un Excel) que lee directo de tu disco: no se suben a la nube.
-                          </p>
-                        </div>
-                      )
-                    }
-                  />
-                )}
-              </ModalSection>
-
-              {/* ===== ClickUp (solo Patagonia) ===== */}
-              {area === "patagonia" && (
-                <ModalSection title="ClickUp">
-                  <div>
-                    {/* Check "solo local": la tarea vive únicamente en Hermes y
-                        nunca se crea en ClickUp. */}
-                    <button
-                      type="button"
-                      onClick={() => setClickupLocal((v) => !v)}
-                      aria-pressed={clickupLocal}
-                      className={cn(
-                        "mb-2 flex w-full items-center gap-2.5 rounded-el border-el px-2.5 py-2 text-left transition-colors",
-                        clickupLocal ? "border-accent/50 bg-accent/5" : "border-line hover:bg-panel2",
-                      )}
-                    >
-                      <span
+              {/* ===== Quién la ejecuta: persona o agente ===== */}
+              <ModalSection title="Quién la ejecuta" className="order-4">
+                <div role="radiogroup" aria-label="Ejecutor" className="grid grid-cols-2 gap-1.5 sm:grid-cols-4 lg:grid-cols-2">
+                  {EXECUTORS.map((ex) => {
+                    const m = EXECUTOR_META[ex];
+                    const active = executor === ex;
+                    return (
+                      <button
+                        key={ex}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        onClick={() => {
+                          if (ex === executor) return;
+                          setExecutor(ex);
+                          // Catálogos por agente: al cambiar de agente (o a
+                          // cris/claw) el modelo elegido ya no aplica.
+                          setAgentCfg((prev) => ({ ...prev, model: "" }));
+                        }}
+                        style={
+                          active
+                            ? {
+                                borderColor: "var(--accent)",
+                                background: "color-mix(in srgb, var(--accent) 12%, transparent)",
+                              }
+                            : undefined
+                        }
                         className={cn(
-                          "grid h-4 w-4 shrink-0 place-items-center rounded border-el transition-colors",
-                          clickupLocal ? "border-accent bg-accent text-acfg" : "border-line bg-panel",
+                          "flex items-center justify-center gap-1.5 rounded-el border-el px-2 py-2 text-xs font-medium transition-colors",
+                          active ? "text-ink" : "border-line text-mute hover:bg-panel2 hover:text-ink",
                         )}
                       >
-                        {clickupLocal && <Check className="h-3 w-3" />}
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block text-xs font-semibold text-ink">Solo local</span>
-                        <span className="block text-[10px] text-faint">
-                          Vive únicamente en Hermes: no se crea ni sincroniza con ClickUp
-                          {isEdit && task?.clickupId ? " (se desvinculará; la copia en ClickUp queda)" : ""}
-                        </span>
+                        <m.Icon className={cn("h-4 w-4 shrink-0", active && m.color)} />
+                        <span className="truncate">{m.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </ModalSection>
+
+              {/* ===== ClickUp (solo Patagonia): "Solo local" es un switch en
+                  el encabezado; el cuerpo es el destino o una línea. ===== */}
+              {area === "patagonia" && (
+                <ModalSection
+                  title="ClickUp"
+                  className="order-6"
+                  aside={
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={clickupLocal}
+                      onClick={() => setClickupLocal((v) => !v)}
+                      title="Vive únicamente en Hermes: no se crea ni sincroniza con ClickUp"
+                      className="inline-flex items-center gap-2 text-xs font-medium text-mute transition-colors hover:text-ink"
+                    >
+                      Solo local
+                      <span
+                        aria-hidden
+                        className={cn(
+                          "relative h-4 w-7 rounded-full border-el transition-colors",
+                          clickupLocal ? "border-accent bg-accent" : "border-line bg-panel2",
+                        )}
+                      >
+                        <span
+                          className={cn(
+                            "absolute top-1/2 h-2.5 w-2.5 -translate-y-1/2 rounded-full transition-all",
+                            clickupLocal ? "left-[calc(100%-0.75rem)] bg-panel" : "left-0.5 bg-faint",
+                          )}
+                        />
                       </span>
                     </button>
-
-                    {clickupLocal ? (
-                      <div className="rounded-el border-el border-line bg-panel px-3 py-2.5 text-xs text-mute">
-                        Esta tarea quedará solo en Convex con el badge{" "}
-                        <span className="font-medium text-mute">Local</span>.
-                      </div>
-                    ) : (
-                      hydratedKey === ctxKey && (
-                        <ClickUpDestinationPicker
-                          // Remount limpio al cambiar de tarea (o nueva↔edición).
-                          // El picker fija su estado de navegación una sola vez al
-                          // montar; el key + el guard de hidratación garantizan que
-                          // monte con el destino correcto de ESTA tarea.
-                          key={ctxKey}
-                          value={clickupParentId}
-                          listId={clickupListId}
-                          // Fuente de verdad para ubicar la tarea en ClickUp.
-                          taskClickupId={task?.clickupId}
-                          onChange={(parentId, lid) => {
-                            setClickupParentId(parentId);
-                            setClickupListId(lid);
-                          }}
-                        />
-                      )
-                    )}
-                    {/* Estado de sync / link. Se muestra también SIN clickupUrl:
-                        una creación en ClickUp que falló no tiene URL, y antes
-                        el error quedaba invisible (la tarea parecía "Local").
-                        Con clickupId la URL se puede reconstruir, así que el
-                        link también aparece en ese caso. */}
-                    {isEdit && (task?.clickupUrl || task?.clickupId || task?.clickupSyncError) && (
-                      <div className="mt-2 flex flex-col gap-0.5 text-xs">
-                        {task.clickupSyncError ? (
-                          <>
-                            <span className="inline-flex items-center gap-1 text-danger" title={task.clickupSyncError}>
-                              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                              <span className="min-w-0 break-words">
-                                Error de sync:{" "}
-                                {task.clickupSyncError.length > 140
-                                  ? `${task.clickupSyncError.slice(0, 140)}…`
-                                  : task.clickupSyncError}
-                              </span>
-                            </span>
-                            {!task.clickupId && (
-                              <span className="pl-5 text-[10px] text-faint">
-                                No llegó a crearse en ClickUp. Se reintenta al volver a guardar la tarea.
-                              </span>
-                            )}
-                          </>
-                        ) : (
-                          <a
-                            href={task.clickupUrl ?? `https://app.clickup.com/t/${task.clickupId}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 text-accent hover:underline"
-                          >
-                            <ExternalLink className="h-3.5 w-3.5" />
-                            Ver en ClickUp
-                          </a>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                </ModalSection>
-              )}
-
-              {/* ===== Seguimiento (solo al editar): sub-tareas y catch-up ===== */}
-              {isEdit && task && (
-                <ModalSection title="Seguimiento">
-                  <div>
-                    <p className="label">Sub-tareas</p>
-                    <div className="space-y-1.5">
-                      <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleSubDragEnd}>
-                        <SortableContext
-                          items={(subtasks ?? []).map((s) => s._id)}
-                          strategy={verticalListSortingStrategy}
+                  }
+                >
+                  {clickupLocal ? (
+                    <p className="text-xs text-mute">
+                      Solo en Hermes, con el badge Local: no se crea ni se sincroniza con ClickUp
+                      {isEdit && task?.clickupId ? " (se desvincula; la copia en ClickUp queda)" : ""}.
+                    </p>
+                  ) : (
+                    hydratedKey === ctxKey && (
+                      <ClickUpDestinationPicker
+                        // Remount limpio al cambiar de tarea (o nueva↔edición):
+                        // el picker fija su navegación una sola vez al montar.
+                        key={ctxKey}
+                        value={clickupParentId}
+                        listId={clickupListId}
+                        // Fuente de verdad para ubicar la tarea en ClickUp.
+                        taskClickupId={task?.clickupId}
+                        onChange={(parentId, lid) => {
+                          setClickupParentId(parentId);
+                          setClickupListId(lid);
+                        }}
+                      />
+                    )
+                  )}
+                  {/* Estado de sync / link. También SIN clickupUrl: una
+                      creación fallida no tiene URL y el error quedaba invisible. */}
+                  {isEdit && (task?.clickupUrl || task?.clickupId || task?.clickupSyncError) && (
+                    <div className="text-xs">
+                      {task.clickupSyncError ? (
+                        <p className="flex items-start gap-1.5 text-danger" title={task.clickupSyncError}>
+                          <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0" />
+                          <span className="min-w-0 break-words">
+                            Error de sync:{" "}
+                            {task.clickupSyncError.length > 140
+                              ? `${task.clickupSyncError.slice(0, 140)}…`
+                              : task.clickupSyncError}
+                            {!task.clickupId && " — se reintenta al volver a guardar."}
+                          </span>
+                        </p>
+                      ) : (
+                        <a
+                          href={task.clickupUrl ?? `https://app.clickup.com/t/${task.clickupId}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-accent hover:underline"
                         >
-                          {(subtasks ?? []).map((s) => (
-                            <SubtaskItem
-                              key={s._id}
-                              subtask={s}
-                              onToggle={(id) => toggleSub({ id, sessionToken: token! })}
-                              onRemove={(id) => removeSub({ id, sessionToken: token! })}
-                            />
-                          ))}
-                        </SortableContext>
-                      </DndContext>
-                      <div className="flex gap-1.5">
-                        <input
-                          value={newSub}
-                          onChange={(e) => setNewSub(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") {
-                              e.preventDefault();
-                              handleAddSub();
-                            }
-                          }}
-                          placeholder="Añadir sub-tarea y Enter…"
-                          aria-label="Nueva sub-tarea"
-                          className="input flex-1 py-1.5 text-sm"
-                        />
-                        <button
-                          type="button"
-                          onClick={handleAddSub}
-                          disabled={!newSub.trim()}
-                          className="btn-secondary px-2.5"
-                          aria-label="Añadir sub-tarea"
-                        >
-                          <Plus className="h-4 w-4" />
-                        </button>
-                      </div>
+                          <ExternalLink className="h-3.5 w-3.5" />
+                          Ver en ClickUp
+                        </a>
+                      )}
                     </div>
-                  </div>
-
-                  {/* Pin de catch-up: necesita un id para persistir la marca. */}
-                  <CatchupNoteField task={task} />
+                  )}
                 </ModalSection>
               )}
+
+              {/* Pin de catch-up: necesita un id para persistir la marca. */}
+              {isEdit && task && (
+                <div className="order-7">
+                  <CatchupNoteField key={task._id} task={task} />
+                </div>
+              )}
+              </div>
             </div>
 
-            {/* Footer */}
-            <div className="flex items-center justify-between gap-2 border-t border-line px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5">
-              <div className="flex items-center gap-1">
-                {isEdit && task?.clickupId && !task.clickupDetached && (
-                  <button
-                    onClick={handleDetach}
-                    disabled={saving}
-                    title="Corta la conexión con ClickUp. La tarea sigue en el tablero; allá no se toca nada. Después, eliminarla acá ya no la borra en ClickUp."
-                    className="btn-ghost text-mute hover:bg-panel2 hover:text-ink"
-                  >
-                    <Unlink className="h-4 w-4" />
-                    <span className="hidden sm:inline">
-                      Desvincular de ClickUp
-                    </span>
-                  </button>
-                )}
-                {isEdit && (
-                  <button
-                    onClick={handleConvertToImprevisto}
-                    disabled={saving}
-                    className="btn-ghost text-mute hover:bg-panel2 hover:text-ink"
-                    title="La tarea sale del tablero (y de ClickUp) y pasa a ser un imprevisto de hoy en el panel Hoy."
-                  >
-                    <Zap className="h-4 w-4" />
-                    <span className="hidden sm:inline">Convertir en imprevisto</span>
-                  </button>
-                )}
-                {isEdit && (
-                  <button
-                    onClick={handleDelete}
-                    disabled={saving}
-                    className="btn-ghost text-danger hover:bg-panel2"
-                    title={
-                      task?.clickupId && !task.clickupDetached
-                        ? "Elimina la tarea acá Y en ClickUp"
-                        : "Elimina la tarea solo del tablero"
-                    }
-                  >
-                    <Trash2 className="h-4 w-4" />
-                    <span className="hidden sm:inline">Eliminar</span>
-                  </button>
+            {/* Footer: qué pasa al guardar (puente, si hay agente) + acciones. */}
+            <div className="flex items-center gap-3 border-t border-line px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5">
+              <div className="min-w-0 flex-1">
+                {isDelegatedExecutor(executor) && AGENT_UI_ENABLED ? (
+                  <BridgeStatusLine />
+                ) : (
+                  hasDraft && (
+                    <button
+                      type="button"
+                      onClick={handleClearDraft}
+                      title="Descarta lo escrito. Si solo cierras, se conserva para la próxima vez."
+                      className="text-xs font-medium text-mute underline-offset-2 hover:text-ink hover:underline"
+                    >
+                      Vaciar
+                    </button>
+                  )
                 )}
               </div>
-              <div className="flex gap-2">
-                <button onClick={onClose} className="btn-secondary">
-                  Cancelar
-                </button>
-                <button onClick={handleSave} disabled={saving} className="btn-primary">
-                  {saving ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Check className="h-4 w-4" />
-                  )}
-                  {isEdit ? "Guardar" : "Crear tarea"}
-                </button>
-              </div>
+              <button onClick={onClose} className="btn-secondary shrink-0">
+                Cancelar
+              </button>
+              <button onClick={() => void handleSave()} disabled={saving} title="Ctrl + Enter" className="btn-primary shrink-0">
+                {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
+                {isEdit ? "Guardar" : "Crear tarea"}
+              </button>
             </div>
           </motion.div>
         </motion.div>

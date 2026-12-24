@@ -1,6 +1,19 @@
 import { type ClassValue, clsx } from "clsx";
-import { twMerge } from "tailwind-merge";
+import { extendTailwindMerge } from "tailwind-merge";
 import { ANDROID_TWA } from "./platform";
+
+// Los tamaños propios (`border-el`, `rounded-el`, `shadow-el`) hay que
+// declararlos: sin esto, `border-el border-line` se leía como dos colores en
+// conflicto y el ancho se descartaba, dejando el elemento sin borde.
+const twMerge = extendTailwindMerge({
+  extend: {
+    classGroups: {
+      "border-w": [{ border: ["el"] }],
+      rounded: [{ rounded: ["el", "el-lg"] }],
+      shadow: [{ shadow: ["el", "el-lg"] }],
+    },
+  },
+});
 
 /** Combina clases de Tailwind resolviendo conflictos. */
 export function cn(...inputs: ClassValue[]) {

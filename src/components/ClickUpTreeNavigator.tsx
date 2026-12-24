@@ -149,7 +149,7 @@ export function ClickUpTreeNavigator({
             </span>
             {!selectedParentId && (
               <span className="shrink-0 rounded-full bg-accent px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-acfg">
-                ✓ acá está la tarea
+                ✓ aquí está la tarea
               </span>
             )}
           </button>
@@ -398,7 +398,7 @@ function TreeBranch({
           ) : (
             isSelected && (
               <span className="shrink-0 text-[9px] font-medium uppercase tracking-wide text-accent">
-                cuelga acá
+                cuelga aquí
               </span>
             )
           )}

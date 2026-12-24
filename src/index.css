@@ -24,7 +24,7 @@
     --border-strong: #5e4b26;
     --text: #f4e3bc;
     --muted: #bb9a63;
-    --faint: #7d6742;
+    --faint: #9c8153;
     --accent: #ffb000;
     --accent-fg: #1c1200;
     --danger: #ff5c33;
@@ -61,7 +61,7 @@
     --border-strong: #b5a688;
     --text: #211c14;
     --muted: #6f6553;
-    --faint: #a2967e;
+    --faint: #746a57;
     --accent: #9c3b22;
     --accent-fg: #fff8ec;
     --danger: #b3261e;
@@ -98,7 +98,7 @@
     --border-strong: #14120b;
     --text: #14120b;
     --muted: #57534a;
-    --faint: #8a867c;
+    --faint: #706c62;
     --accent: #ffd500;
     --accent-fg: #14120b;
     --danger: #ff2e2e;
@@ -135,7 +135,7 @@
     --border-strong: #1e5e37;
     --text: #c8ffdf;
     --muted: #55a877;
-    --faint: #2f6b49;
+    --faint: #479266;
     --accent: #00ff66;
     --accent-fg: #001a0a;
     --danger: #ff3860;
@@ -334,7 +334,7 @@
   /* ---------- Card ----------
      Translúcida para dejar ver el fondo animado del tema. */
   .card {
-    background: color-mix(in srgb, var(--surface) 84%, transparent);
+    background: color-mix(in srgb, var(--surface) 92%, transparent);
     border: var(--bw) solid var(--border);
     border-radius: var(--radius-lg);
     box-shadow: var(--shadow);
@@ -342,6 +342,43 @@
   [data-theme="brutal"] .card,
   [data-theme="paper"] .card {
     background: color-mix(in srgb, var(--surface) 93%, transparent);
+  }
+
+  /* Acciones que aparecen al pasar el mouse o al llegar con el teclado. En
+     pantallas táctiles no hay hover: se ven siempre (antes eran invisibles
+     pero respondían al toque). */
+  @media (hover: hover) {
+    .reveal {
+      opacity: 0;
+    }
+    .group:hover .reveal,
+    .reveal:focus-visible,
+    .reveal:focus-within {
+      opacity: 1;
+    }
+  }
+
+  /* Acciones de fila del panel Hoy (ver RowActions). */
+  .row-actions {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+  }
+  @media (hover: hover) {
+    .row-actions {
+      position: absolute;
+      inset: 0 0 0 auto;
+      padding: 0 0.25rem 0 1.25rem;
+      border-radius: var(--radius);
+      background: linear-gradient(to right, transparent, var(--surface-2) 1rem);
+      opacity: 0;
+      pointer-events: none;
+    }
+    .group:hover > .row-actions,
+    .row-actions:focus-within {
+      opacity: 1;
+      pointer-events: auto;
+    }
   }
 
   /* Contenedor de columna kanban: bien transparente */
@@ -452,6 +489,11 @@
     -webkit-appearance: none;
     appearance: none;
     height: 6px;
+    background: linear-gradient(
+      to right,
+      var(--tone, var(--accent)) var(--pct, 0%),
+      color-mix(in srgb, var(--border) 55%, transparent) var(--pct, 0%)
+    );
     border-radius: 99px;
     outline: none;
     cursor: pointer;
@@ -493,6 +535,67 @@
     border-radius: 0;
     border: 2px solid var(--border);
     box-shadow: none;
+  }
+
+  /* Progreso de la tarjeta. Con mouse es la línea del borde inferior y el
+     control aparece al pasar por encima, sin mover nada de lugar. En táctil
+     queda en línea: un borde de 3 px no se puede arrastrar con el dedo. */
+  .card-progress {
+    margin-top: 0.5rem;
+  }
+  .pct-slider:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  @media (hover: hover) {
+    .card-progress {
+      position: absolute;
+      inset: auto 0 0 3px;
+      height: 12px;
+      margin: 0;
+      align-items: flex-end;
+    }
+    .card-progress .pct-slider {
+      height: 3px;
+      border: 0;
+      border-radius: 0;
+    }
+    .card-progress[data-empty] .pct-slider {
+      background: transparent;
+    }
+    .card-progress .pct-slider::-webkit-slider-thumb {
+      opacity: 0;
+    }
+    .card-progress .pct-slider::-moz-range-thumb {
+      opacity: 0;
+    }
+    .group:hover .card-progress .pct-slider::-webkit-slider-thumb,
+    .card-progress .pct-slider:focus-visible::-webkit-slider-thumb {
+      opacity: 1;
+    }
+    .group:hover .card-progress .pct-slider::-moz-range-thumb,
+    .card-progress .pct-slider:focus-visible::-moz-range-thumb {
+      opacity: 1;
+    }
+    .group:hover .card-progress .pct-slider {
+      height: 6px;
+      background: linear-gradient(
+        to right,
+        var(--tone, var(--accent)) var(--pct, 0%),
+        var(--border) var(--pct, 0%)
+      );
+    }
+    .card-progress .progress-value {
+      position: absolute;
+      right: 0.75rem;
+      bottom: 0.625rem;
+    }
+    .card-progress[data-empty] .progress-value {
+      opacity: 0;
+    }
+    .group:hover .card-progress .progress-value {
+      opacity: 1;
+    }
   }
 
   /* Barra de acento izquierda en tarjetas (usa --tone) */

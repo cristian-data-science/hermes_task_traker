@@ -69,6 +69,7 @@ export function CompleteButton({
         void handleToggle();
       }}
       data-no-dnd
+      onKeyDown={(e) => e.stopPropagation()}
       onPointerDown={(e) => e.stopPropagation()}
       onMouseDown={(e) => e.stopPropagation()}
       onTouchStart={(e) => e.stopPropagation()}
@@ -81,7 +82,7 @@ export function CompleteButton({
           ? "border-transparent bg-[var(--status-completado)] text-white"
           : "border-line bg-panel text-mute hover:border-[var(--status-completado)] hover:bg-[color-mix(in_srgb,var(--status-completado)_15%,transparent)] hover:text-[var(--status-completado)]",
         // Visibilidad: siempre visible si está completada; si no, según revealOnHover.
-        !isCompleted && revealOnHover && "opacity-0 group-hover:opacity-100",
+        !isCompleted && revealOnHover && "reveal",
         className,
       )}
     >
