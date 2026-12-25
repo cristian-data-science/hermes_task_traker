@@ -210,7 +210,7 @@ export function computeInsights(data: Dataset, from: number, to: number) {
   }
   const flujo = [...flowWeeks].map(([w, v]) => ({ label: weekLabel(w), ...v }));
 
-  // ---- Tiempo por estado (solo tareas con bitácora) ----
+  // ---- Tiempo por estado, recortado al período ----
   const events = data.events.filter((e) => inRange(e.at));
   const byTask = new Map<string, typeof events>();
   for (const e of events) {
@@ -219,13 +219,30 @@ export function computeInsights(data: Dataset, from: number, to: number) {
     byTask.set(e.taskId, list);
   }
   const stays = new Map<string, number[]>();
+  const addStay = (state: string, ms: number) => {
+    if (ms > 0) stays.set(state, [...(stays.get(state) ?? []), ms]);
+  };
+  const end = Math.min(to, Date.now());
+  // Estado que cada tarea ya traía al empezar el período: es el origen de su
+  // primer movimiento o, si no se movió, el actual. Cuenta desde `from`.
+  if (from > 0) {
+    for (const t of data.tasks) {
+      if (t.createdAt >= from) continue;
+      const list = byTask.get(t.id);
+      const first = list?.reduce((a, b) => (b.at < a.at ? b : a));
+      if (first) {
+        if (first.from && first.from !== "completado") addStay(first.from, first.at - from);
+      } else if (t.status !== "completado" && t.deletedAt === null) {
+        addStay(t.status, end - from);
+      }
+    }
+  }
   for (const list of byTask.values()) {
     list.sort((a, b) => a.at - b.at);
     list.forEach((e, i) => {
       if (e.kind === "completed" || e.kind === "deleted") return;
       const state = e.to ?? "pendiente";
-      const ms = (list[i + 1]?.at ?? Math.min(to, Date.now())) - e.at;
-      if (ms > 0) stays.set(state, [...(stays.get(state) ?? []), ms]);
+      addStay(state, (list[i + 1]?.at ?? end) - e.at);
     });
   }
   const porEstado: BarRow[] = Object.entries(STATUS_LABEL)

@@ -19,7 +19,8 @@ function useCounts(tasks: Doc<"tasks">[], enabled: boolean): SubtaskCounts {
     token && enabled && taskIds.length > 0 ? { sessionToken: token, taskIds } : "skip",
   );
   const last = useRef<SubtaskCounts>(EMPTY);
-  if (counts) last.current = counts;
+  if (taskIds.length === 0) last.current = EMPTY;
+  else if (counts) last.current = counts;
   return last.current;
 }
 

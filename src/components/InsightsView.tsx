@@ -295,7 +295,7 @@ function Details({ m }: { m: Insights }) {
           "Sin tareas completadas en el período",
         )}
       >
-        <Block title="Dónde se detiene el trabajo" note="Promedio por estado. Solo tareas con bitácora.">
+        <Block title="Dónde se detiene el trabajo" note="Promedio de días por estado, dentro del período.">
           <Bars rows={m.porEstado} />
         </Block>
         <Block title="Ciclo por área" note="Mediana de días de creada a completada.">

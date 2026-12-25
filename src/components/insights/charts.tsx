@@ -35,7 +35,9 @@ export function NoData({ children = "Sin datos en este período." }: { children?
 /** Barras horizontales con el valor escrito. `max` fija la escala (ej. 100). */
 export function Bars({ rows, max }: { rows: BarRow[]; max?: number }) {
   const top = max ?? Math.max(...rows.map((r) => r.value), 0);
-  if (rows.length === 0 || (top === 0 && max === undefined)) return <NoData />;
+  // Un cero con texto propio es un dato (ciclo de 0 días); un conteo en cero, no.
+  const blank = rows.every((r) => r.value === 0 && r.text === undefined);
+  if (rows.length === 0 || (blank && max === undefined)) return <NoData />;
   return (
     <ul className="space-y-2.5">
       {rows.map((r) => (
