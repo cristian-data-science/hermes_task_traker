@@ -10,6 +10,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
 import { requireAuth, timingSafeEqualStr } from "./authGuard";
 import { logEvent } from "./events";
+import { topOrder } from "./order";
 
 /**
  * Ingesta de correos de Outlook (Power Automate) → tabla `correos`.
@@ -52,8 +53,7 @@ const ANTIGUEDAD_MAX_MS = 14 * 24 * 60 * 60 * 1000;
 
 /**
  * Crea la tarea de un correo entrante, la liga al correo y agenda el sync
- * con ClickUp. Mismo patrón que tasks.create/_finishPromotion: desplaza la
- * columna "pendiente" +1 e inserta arriba (order 0).
+ * con ClickUp. Entra arriba de "pendiente", igual que tasks.create.
  *
  * Se llama desde `ingestar` (mismo contexto de transacción: correo y tarea
  * se crean o no se crean juntos) y desde `procesarUltimo` (backfill).
@@ -85,18 +85,6 @@ async function crearTareaDeCorreo(
     .join("\n")
     .slice(0, NOTAS_MAX);
 
-  // Orden: arriba de la columna "pendiente", desplazando el resto +1.
-  const col = await ctx.db
-    .query("tasks")
-    .withIndex("by_status", (q) => q.eq("status", "pendiente"))
-    .collect();
-  await Promise.all(
-    col
-      .filter((t) => t.deletedAt === undefined)
-      .sort((a, b) => a.order - b.order)
-      .map((t, i) => ctx.db.patch(t._id, { order: i + 1, updatedAt: now })),
-  );
-
   const title = correo.asunto?.trim().slice(0, 200) || "(correo sin asunto)";
   const taskId = await ctx.db.insert("tasks", {
     title,
@@ -106,7 +94,7 @@ async function crearTareaDeCorreo(
     requestedBy: (correo.remitenteNombre ?? correo.remitenteEmail)?.slice(0, 200),
     // Origen correo: habilita "Responder con el agente" (PRD 2026-09-11).
     correoId,
-    order: 0,
+    order: await topOrder(ctx, "pendiente"),
     createdAt: now,
     updatedAt: now,
   });

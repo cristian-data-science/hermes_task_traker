@@ -67,6 +67,8 @@ interface ToolbarProps {
   onLogout: () => void;
   totalCount: number;
   pendingCount: number;
+  /** Días de completadas incluidos en el total, si quedan anteriores sin cargar. */
+  partialDays?: number;
   /** Áreas ocultas (no se muestran sus chips de filtro). */
   hiddenAreas: string[];
   onOpenSettings: () => void;
@@ -122,7 +124,10 @@ export function Toolbar(props: ToolbarProps) {
                   Cris Agent <span className="text-accent">Task</span>
                 </h1>
                 <p className="text-[11px] leading-tight text-mute">
-                  {props.pendingCount} activas · {props.totalCount} total
+                  {props.pendingCount} activas ·{" "}
+                  {props.partialDays === undefined
+                    ? `${props.totalCount} total`
+                    : `${props.totalCount} en ${props.partialDays} días`}
                 </p>
               </div>
             </div>

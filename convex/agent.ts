@@ -25,6 +25,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { requireAuth } from "./authGuard";
 import { isDelegatedExecutor, agentStates, WORKING_STATES } from "./schema";
 import { logEvent, logStatusChange } from "./events";
+import { topOrder } from "./order";
 import { internal } from "./_generated/api";
 
 const sessionArg = { sessionToken: v.string() };
@@ -197,7 +198,7 @@ const DEFAULT_WORKSPACES: Array<{
 
 /**
  * Cambia el agentState de una tarea y sincroniza TODO lo derivado:
- * estado del tablero (con reorder a top de columna), completedAt, bitácora
+ * estado del tablero (entra arriba de la columna), completedAt, bitácora
  * y sync ClickUp outbound si la tarea es patagonia y cambió de columna.
  */
 export async function applyAgentState(
@@ -212,32 +213,10 @@ export async function applyAgentState(
   const oldStatus = task.status;
 
   if (newStatus !== oldStatus) {
-    // Compactar columna origen y entrar ARRIBA de la destino (patrón create).
-    const sourceCol = await ctx.db
-      .query("tasks")
-      .withIndex("by_status", (q) => q.eq("status", oldStatus))
-      .collect();
-    await Promise.all(
-      sourceCol
-        .filter((t) => t._id !== task._id && t.deletedAt === undefined)
-        .sort((a, b) => a.order - b.order)
-        .map((t, i) => ctx.db.patch(t._id, { order: i, updatedAt: now })),
-    );
-    const destCol = await ctx.db
-      .query("tasks")
-      .withIndex("by_status", (q) => q.eq("status", newStatus))
-      .collect();
-    await Promise.all(
-      destCol
-        .filter((t) => t._id !== task._id && t.deletedAt === undefined)
-        .sort((a, b) => a.order - b.order)
-        .map((t, i) => ctx.db.patch(t._id, { order: i + 1, updatedAt: now })),
-    );
-
     await ctx.db.patch(task._id, {
       agentState: newState as Doc<"tasks">["agentState"],
       status: newStatus,
-      order: 0,
+      order: await topOrder(ctx, newStatus),
       // completedAt no se pisa si ya existe (misma regla que changeStatus).
       completedAt:
         newStatus === "completado" ? (task.completedAt ?? now) : undefined,
@@ -805,7 +784,7 @@ export const _seedDelegatedTask = internalMutation({
       workspacePath: args.workspacePath,
       model: args.model,
       agentState: "encolada",
-      order: 0,
+      order: await topOrder(ctx, "pendiente"),
       createdAt: now,
       updatedAt: now,
     });

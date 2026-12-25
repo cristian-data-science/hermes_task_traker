@@ -29,6 +29,7 @@ import { es } from "date-fns/locale";
 import type { Doc, Id } from "~/convex/_generated/dataModel";
 import { api } from "~/convex/_generated/api";
 import { useAuth } from "../hooks/useAuth";
+import { useNeedOlder } from "../hooks/useOlderTasks";
 import { cn } from "../lib/utils";
 import { CompleteButton } from "./CompleteButton";
 import { StatusDot } from "./Badges";
@@ -130,16 +131,39 @@ export function HoyPanel({ tasks, onEditTask }: HoyPanelProps) {
 
   const { setNodeRef, isOver } = useDroppable({ id: HOY_PANEL_DROP_ID });
 
-  const taskMap = useMemo(() => {
+  const loadedMap = useMemo(() => {
     const m = new Map<string, Doc<"tasks">>();
     for (const t of tasks) m.set(t._id, t);
     return m;
   }, [tasks]);
 
+  // El día puede apuntar a una completada antigua, que el tablero no carga.
+  const missingKey = [
+    ...dayItems.map((d) => d.taskId),
+    ...[...imprevistos, ...abiertos].flatMap((i) => i.promotedTaskId ?? []),
+  ]
+    .filter((id) => !loadedMap.has(id))
+    .sort()
+    .join();
+  const missing = useQuery(
+    api.tasks.getMany,
+    token && missingKey
+      ? { sessionToken: token, ids: missingKey.split(",") as Id<"tasks">[] }
+      : "skip",
+  );
+  const missingLoading = missingKey !== "" && missing === undefined;
+  const taskMap = useMemo(() => {
+    if (!missing?.length) return loadedMap;
+    return new Map([...missing.map((t) => [t._id as string, t] as const), ...loadedMap]);
+  }, [loadedMap, missing]);
+
   const addedTaskIds = useMemo(
     () => new Set(dayItems.map((d) => d.taskId)),
     [dayItems],
   );
+
+  // El buscador y las métricas abarcan todo, no solo lo reciente.
+  useNeedOlder(insightsOpen || query.trim().length >= 2);
 
   /** Resultados del buscador "traer al día" (tareas ya cargadas en el tablero). */
   const results = useMemo(() => {
@@ -433,6 +457,7 @@ export function HoyPanel({ tasks, onEditTask }: HoyPanelProps) {
                 key={item._id}
                 item={item}
                 task={taskMap.get(item.taskId)}
+                loading={missingLoading}
                 idx={idx}
                 total={dayItems.length}
                 onEditTask={onEditTask}
@@ -643,6 +668,7 @@ function MoveButtons({
 function PlannedRow({
   item,
   task,
+  loading,
   idx,
   total,
   onEditTask,
@@ -651,6 +677,8 @@ function PlannedRow({
 }: {
   item: Doc<"dayItems">;
   task: Doc<"tasks"> | undefined;
+  /** Aún no se sabe si la tarea existe. */
+  loading: boolean;
   idx: number;
   total: number;
   onEditTask: (t: Doc<"tasks">) => void;
@@ -662,7 +690,9 @@ function PlannedRow({
     return (
       <li className="group flex items-center gap-2 rounded-el px-1 py-1 text-faint">
         <span className="h-6 w-6 shrink-0 rounded-full border border-dashed border-line" />
-        <span className="min-w-0 flex-1 truncate text-xs italic">tarea eliminada</span>
+        <span className="min-w-0 flex-1 truncate text-xs italic">
+          {loading ? "Cargando…" : "tarea eliminada"}
+        </span>
         <button
           onClick={onRemove}
           title="Quitar del día"

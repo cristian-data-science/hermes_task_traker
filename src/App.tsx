@@ -14,7 +14,16 @@ import { useAuth, AuthProvider } from "./hooks/useAuth";
 import { useTheme, type ThemeId } from "./hooks/useTheme";
 import { useOnlineStatus, useIsMobileLike } from "./hooks/useOnlineStatus";
 import { useShortcuts } from "./hooks/useShortcuts";
+import {
+  OlderTasksButton,
+  OlderTasksProvider,
+  RECENT_DONE_DAYS,
+  recentSince,
+  useOlderNeeds,
+  useOlderTasks,
+} from "./hooks/useOlderTasks";
 import { useStableDocs } from "./hooks/useStableDocs";
+import { useSubtaskCounts } from "./hooks/useSubtaskCounts";
 import { useView, VIEW_MODES } from "./hooks/useView";
 import { api } from "~/convex/_generated/api";
 import type { Doc } from "~/convex/_generated/dataModel";
@@ -121,10 +130,13 @@ function Dashboard({
   onLogout: () => void;
 }) {
   const { token } = useAuth();
-  const loaded = useStableDocs(
-    useQuery(api.tasks.list, token ? { sessionToken: token } : "skip"),
+  // Siempre cargadas: abiertas y completadas recientes. Las anteriores son la
+  // mayor parte de la tabla y se piden solo cuando algo en pantalla las usa.
+  const [since] = useState(recentSince);
+  const board = useQuery(
+    api.tasks.board,
+    token ? { sessionToken: token, since } : "skip",
   );
-  const tasks = loaded ?? NO_TASKS;
   const clickupState = useQuery(
     api.settings.getClickupState,
     token ? { sessionToken: token } : "skip",
@@ -158,6 +170,48 @@ function Dashboard({
     const id = window.setTimeout(() => void loadTaskModal().catch(() => {}), 1500);
     return () => window.clearTimeout(id);
   }, []);
+
+  const lastCatchupAt = board?.lastCatchupAt ?? null;
+  const { needed, need, request } = useOlderNeeds(view);
+  const wantsOlder =
+    !!board?.hasOlder &&
+    (needed ||
+      search.trim() !== "" ||
+      statusFilter === "completado" ||
+      view === "calendar" ||
+      // Sugiere lo completado desde el último catch-up, aunque sea antiguo.
+      (view === "catchup" && lastCatchupAt !== null && lastCatchupAt < since));
+  const older = useQuery(
+    api.tasks.completedBefore,
+    token && wantsOlder ? { sessionToken: token, before: since } : "skip",
+  );
+  const olderState = !board?.hasOlder
+    ? "none"
+    : !wantsOlder
+      ? "available"
+      : older
+        ? "loaded"
+        : "loading";
+
+  const { all, olderOnly } = useMemo(() => {
+    if (!board) return { all: undefined, olderOnly: NO_TASKS };
+    // Las pineadas antiguas ya vienen en el tablero.
+    const ids = new Set<string>(board.tasks.map((t) => t._id));
+    const olderOnly = older?.filter((t) => !ids.has(t._id)) ?? NO_TASKS;
+    return {
+      all: [...board.tasks, ...olderOnly].sort(
+        (a, b) => a._creationTime - b._creationTime,
+      ),
+      olderOnly,
+    };
+  }, [board, older]);
+  const loaded = useStableDocs(all);
+  const tasks = loaded ?? NO_TASKS;
+  const counts = useSubtaskCounts(
+    board?.tasks ?? NO_TASKS,
+    olderOnly,
+    view === "kanban" || view === "list",
+  );
 
   // Filtrado (incluye ocultar áreas marcadas como ocultas — solo visualización)
   const filteredTasks = useMemo(() => {
@@ -233,6 +287,7 @@ function Dashboard({
     query.trim() !== "" || areaFilter !== "all" || statusFilter !== "all";
 
   return (
+    <OlderTasksProvider state={olderState} request={request} need={need}>
     <div
       className={cn(
         page === "clickup-sync"
@@ -276,6 +331,11 @@ function Dashboard({
         onLogout={onLogout}
         totalCount={filteredTasks.length}
         pendingCount={pendingCount}
+        partialDays={
+          olderState === "available" || olderState === "loading"
+            ? RECENT_DONE_DAYS
+            : undefined
+        }
         hiddenAreas={hiddenAreas}
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenAssignedInbox={() => setAssignedInboxOpen(true)}
@@ -315,6 +375,7 @@ function Dashboard({
                     <KanbanView
                       tasks={filteredTasks}
                       allTasks={tasks}
+                      counts={counts}
                       onEditTask={openEdit}
                       onNewTask={openNew}
                     />
@@ -324,6 +385,7 @@ function Dashboard({
                         tasks={filteredTasks}
                         hiddenAreas={hiddenAreas}
                         hideEmpty={isFiltering}
+                        counts={counts}
                         onEditTask={openEdit}
                         onNewTask={newInArea}
                       />
@@ -340,7 +402,11 @@ function Dashboard({
                     <InsightsView />
                   ) : (
                     // Lista completa: un pin se ve aunque haya filtros activos.
-                    <CatchupView tasks={tasks} onEditTask={openEdit} />
+                    <CatchupView
+                      tasks={tasks}
+                      lastAt={lastCatchupAt}
+                      onEditTask={openEdit}
+                    />
                   )}
                 </div>
               )}
@@ -375,6 +441,7 @@ function Dashboard({
         )}
       </Suspense>
     </div>
+    </OlderTasksProvider>
   );
 }
 
@@ -388,18 +455,32 @@ function EmptyState({
   onClear: () => void;
   onNew: () => void;
 }) {
+  const { state } = useOlderTasks();
+  if (state === "loading") {
+    return (
+      <p className="my-6 text-center text-sm text-mute">
+        Buscando también en las completadas anteriores…
+      </p>
+    );
+  }
+  const partial = state === "available";
   const Icon = filtered ? SearchX : ClipboardList;
   return (
     <div className="mx-auto my-6 max-w-sm text-center">
       <Icon className="mx-auto mb-2 h-8 w-8 text-faint" />
       <p className="font-medium text-ink">
-        {filtered ? "Ninguna tarea coincide con los filtros" : "Aún no hay tareas"}
+        {filtered
+          ? "Ninguna tarea coincide con los filtros"
+          : partial
+            ? "Sin tareas abiertas ni completadas recientes"
+            : "Aún no hay tareas"}
       </p>
+      <OlderTasksButton className="btn-ghost mt-3 mr-2" />
       <button
         onClick={filtered ? onClear : onNew}
         className={cn("mt-3", filtered ? "btn-secondary" : "btn-primary")}
       >
-        {filtered ? "Limpiar filtros" : "Crear tu primera tarea"}
+        {filtered ? "Limpiar filtros" : partial ? "Nueva tarea" : "Crear tu primera tarea"}
       </button>
     </div>
   );

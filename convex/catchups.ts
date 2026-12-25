@@ -53,9 +53,12 @@ export const finish = mutation({
   args: sessionArg,
   handler: async (ctx, { sessionToken }) => {
     await requireAuth(ctx, sessionToken);
-    const pinned = (await ctx.db.query("tasks").collect()).filter(
-      (t) => t.catchupFlag && t.deletedAt === undefined,
-    );
+    const pinned = (
+      await ctx.db
+        .query("tasks")
+        .withIndex("by_catchup_flag", (q) => q.eq("catchupFlag", true))
+        .collect()
+    ).filter((t) => t.deletedAt === undefined);
     if (pinned.length === 0) throw new Error("No hay tareas pineadas");
 
     const now = Date.now();

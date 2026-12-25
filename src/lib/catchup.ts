@@ -60,8 +60,7 @@ export interface CatchupData {
 }
 
 /** Arma el catch-up con las tareas que la app ya tiene cargadas. */
-export function buildCatchup(tasks: Task[]): CatchupData {
-  const lastAt = tasks.reduce((max, t) => Math.max(max, t.lastCatchupAt ?? 0), 0);
+export function buildCatchup(tasks: Task[], lastAt: number | null): CatchupData {
   const since = lastAt || Date.now() - 7 * DAY_MS;
   const newestDone = (a: Task, b: Task) => (b.completedAt ?? 0) - (a.completedAt ?? 0);
   const pinned = tasks.filter((t) => t.catchupFlag);
@@ -83,7 +82,7 @@ export function buildCatchup(tasks: Task[]): CatchupData {
           (t.completedAt ?? 0) >= since,
       )
       .sort(newestDone),
-    lastAt: lastAt || null,
+    lastAt,
   };
 }
 

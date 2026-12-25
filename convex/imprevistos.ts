@@ -31,6 +31,7 @@ import { v } from "convex/values";
 import { requireAuth } from "./authGuard";
 import { internal } from "./_generated/api";
 import { logEvent } from "./events";
+import { topOrder } from "./order";
 import { softDeleteTask } from "./tasks";
 
 const sessionArg = { sessionToken: v.string() };
@@ -422,7 +423,7 @@ export const _clearSync = internalMutation({
 
 /**
  * Completa la promoción: crea la tarea Hermes real y ancla promotedTaskId.
- * Espeja la lógica de tasks.create (order 0 arriba + evento created) para
+ * Espeja la lógica de tasks.create (entra arriba + evento created) para
  * que la tarea nueva se comporte como cualquier otra del tablero.
  *
  * `clickupTaskId` es opcional a propósito: cuando ClickUp está apagado en el
@@ -454,24 +455,12 @@ export const _finishPromotion = internalMutation({
     if (row.promotedTaskId !== undefined) return; // idempotente
 
     const now = Date.now();
-    // Desplazar +1 las del estado para dejar order 0 arriba (como tasks.create).
-    const pending = await ctx.db
-      .query("tasks")
-      .withIndex("by_status", (q) => q.eq("status", status))
-      .collect();
-    const sorted = pending
-      .filter((t) => t.deletedAt === undefined)
-      .sort((a, b) => a.order - b.order);
-    await Promise.all(
-      sorted.map((t, i) => ctx.db.patch(t._id, { order: i + 1, updatedAt: now })),
-    );
-
     const taskId = await ctx.db.insert("tasks", {
       title: row.title,
       area: "patagonia",
       status,
       notes: `Promovido desde el panel Hoy (imprevisto del ${new Date(row.day).toLocaleDateString("es-CL")}).`,
-      order: 0,
+      order: await topOrder(ctx, status),
       completedAt: status === "completado" ? now : undefined,
       // Solo si la promoción pasó por ClickUp nace enlazada; si no, es una
       // tarea local que el sync publicará recién cuando exista y se edite.
