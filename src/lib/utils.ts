@@ -1,4 +1,5 @@
 import { type ClassValue, clsx } from "clsx";
+import { differenceInCalendarDays } from "date-fns";
 import { extendTailwindMerge } from "tailwind-merge";
 import { ANDROID_TWA } from "./platform";
 
@@ -37,9 +38,9 @@ export function formatDate(ms?: number | null): string {
 /** Formatea un timestamp (ms) relativo (ej. "hace 3 días"). */
 export function formatRelative(ms?: number | null): string {
   if (!ms) return "";
-  const diff = Date.now() - ms;
-  const days = Math.floor(diff / 86_400_000);
-  if (days === 0) return "hoy";
+  // Días de calendario: 40 horas atrás puede ser anteayer, no "ayer".
+  const days = differenceInCalendarDays(Date.now(), ms);
+  if (days <= 0) return "hoy";
   if (days === 1) return "ayer";
   if (days < 7) return `hace ${days} días`;
   if (days < 30) return `hace ${Math.floor(days / 7)} sem`;
