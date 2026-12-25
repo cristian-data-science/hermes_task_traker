@@ -1,29 +1,39 @@
+import { useMemo, useRef } from "react";
 import { useQuery } from "convex/react";
 import { api } from "~/convex/_generated/api";
+import type { Doc, Id } from "~/convex/_generated/dataModel";
 import { useAuth } from "./useAuth";
 
-/**
- * Hook que devuelve los conteos de sub-tareas {done, total} por taskId.
- * Usa una sola query agregada para evitar N peticiones.
- *
- * Requiere el token de sesión (pasado al backend para autorizar la lectura).
- * Si la sesión caduca o es inválida, devuelve un objeto vacío en lugar de
- * propagar el error (el gating de auth se encargará de mostrar el login).
- */
-export function useSubtaskCounts(): Record<
-  string,
-  { done: number; total: number }
->;
-export function useSubtaskCounts(
-  _tasks?: unknown,
-): Record<string, { done: number; total: number }>;
-export function useSubtaskCounts(_tasks?: unknown) {
+export type SubtaskCounts = Record<string, { done: number; total: number }>;
+
+const EMPTY: SubtaskCounts = {};
+
+/** Conteos de un grupo de tareas. Conserva los últimos mientras llegan otros. */
+function useCounts(tasks: Doc<"tasks">[], enabled: boolean): SubtaskCounts {
   const { token } = useAuth();
+  // Ordenados: el mismo conjunto es la misma consulta, venga como venga.
+  const key = useMemo(() => tasks.map((t) => t._id).sort().join(), [tasks]);
+  const taskIds = useMemo(() => (key ? (key.split(",") as Id<"tasks">[]) : []), [key]);
   const counts = useQuery(
-    api.subtasks.allCounts,
-    token ? { sessionToken: token } : "skip",
+    api.subtasks.countsFor,
+    token && enabled && taskIds.length > 0 ? { sessionToken: token, taskIds } : "skip",
   );
-  // `counts` es undefined mientras carga o si la query falla (sesión inválida).
-  // En cualquier caso tratamos como "sin datos" para no romper la UI.
-  return (counts ?? {}) as Record<string, { done: number; total: number }>;
+  const last = useRef<SubtaskCounts>(EMPTY);
+  if (taskIds.length === 0) last.current = EMPTY;
+  else if (counts) last.current = counts;
+  return last.current;
+}
+
+/**
+ * Conteos de sub-tareas {done, total} por tarea, en dos consultas: pedir las
+ * completadas anteriores no vuelve a leer las del tablero.
+ */
+export function useSubtaskCounts(
+  recent: Doc<"tasks">[],
+  older: Doc<"tasks">[],
+  enabled: boolean,
+): SubtaskCounts {
+  const a = useCounts(recent, enabled);
+  const b = useCounts(older, enabled);
+  return useMemo(() => (b === EMPTY ? a : { ...b, ...a }), [a, b]);
 }

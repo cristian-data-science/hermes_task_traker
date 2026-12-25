@@ -6,6 +6,7 @@ import {
   type HermesStatus,
 } from "./clickupConfig";
 import { logEvent, logStatusChange } from "./events";
+import { topOrder } from "./order";
 
 /**
  * Mutaciones internas para la integración ClickUp.
@@ -207,18 +208,6 @@ export const _createInboundTask = internalMutation({
       return revived._id;
     }
 
-    // Insertar al inicio (order 0) de la columna destino, desplazando +1.
-    const col = await ctx.db
-      .query("tasks")
-      .withIndex("by_status", (q) => q.eq("status", args.status as HermesStatus))
-      .collect();
-    const active = col.filter((t) => t.deletedAt === undefined);
-    await Promise.all(
-      active
-        .sort((a, b) => a.order - b.order)
-        .map((t, i) => ctx.db.patch(t._id, { order: i + 1, updatedAt: now })),
-    );
-
     // Convertir time_estimate (ms) a texto legible para el campo estimate.
     let estimate: string | undefined;
     if (args.timeEstimateMs && args.timeEstimateMs > 0) {
@@ -245,7 +234,7 @@ export const _createInboundTask = internalMutation({
       // sin setear (no forzamos "claw" que es el agente Hermes, no la persona real).
       clickupAssignee: args.assigneeName,
       executor: args.isAssignedToCris ? "cris" : undefined,
-      order: 0,
+      order: await topOrder(ctx, args.status as HermesStatus),
       completedAt: args.status === "completado" ? now : undefined,
       createdAt: now,
       updatedAt: now,

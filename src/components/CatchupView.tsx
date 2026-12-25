@@ -25,6 +25,8 @@ type Task = Doc<"tasks">;
 
 interface CatchupViewProps {
   tasks: Task[];
+  /** Cuándo terminó el último catch-up, si hubo. */
+  lastAt: number | null;
   onEditTask: (task: Task) => void;
 }
 
@@ -32,15 +34,15 @@ interface CatchupViewProps {
  * Catch-up: las tareas pineadas, lo completado junto a lo abierto. "Terminar"
  * las guarda en el historial y deja los pines limpios para la próxima semana.
  */
-export function CatchupView({ tasks, onEditTask }: CatchupViewProps) {
+export function CatchupView({ tasks, lastAt, onEditTask }: CatchupViewProps) {
   const { token } = useAuth();
   const finish = useMutation(api.catchups.finish);
   const undoFinish = useMutation(api.catchups.undoFinish);
   const [finishing, setFinishing] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
 
-  const data = useMemo(() => buildCatchup(tasks), [tasks]);
-  const { done, open, unpinnedDone, lastAt } = data;
+  const data = useMemo(() => buildCatchup(tasks, lastAt), [tasks, lastAt]);
+  const { done, open, unpinnedDone } = data;
   const total = done.length + open.length;
 
   async function handleFinish() {

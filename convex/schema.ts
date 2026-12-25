@@ -413,6 +413,11 @@ export default defineSchema({
     .index("by_area", ["area", "order"])
     .index("by_area_status", ["area", "status", "order"])
     .index("by_clickup_id", ["clickupId"])
+    // Tablero (tasks.board): vivas por estado, sin leer borradas, y las
+    // completadas por fecha. `deletedAt` undefined = viva.
+    .index("by_active_status", ["deletedAt", "status", "completedAt"])
+    .index("by_catchup_flag", ["catchupFlag"])
+    .index("by_last_catchup", ["deletedAt", "lastCatchupAt"])
     .index("by_agent_state", ["agentState", "createdAt"])
     // Redirecciones pendientes: el índice solo contiene tareas CON
     // agentRedirect definido (redirectQueue, suscripción 24/7 del puente).

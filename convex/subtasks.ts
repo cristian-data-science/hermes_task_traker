@@ -49,9 +49,35 @@ async function syncProgressFromSubtasks(
 }
 
 /**
- * Devuelve los conteos de sub-tareas {done, total} agrupados por taskId.
- * Una sola query para alimentar a todos los TaskCards.
- * Solo cuenta sub-tareas activas (no borradas).
+ * Conteos {done, total} de sub-tareas activas para las tareas pedidas. Lee solo
+ * las de esas tareas. Las que no tienen sub-tareas no aparecen.
+ */
+export const countsFor = query({
+  args: { ...sessionArg, taskIds: v.array(v.id("tasks")) },
+  handler: async (ctx, { sessionToken, taskIds }) => {
+    await requireAuth(ctx, sessionToken);
+    const map: Record<string, { done: number; total: number }> = {};
+    await Promise.all(
+      taskIds.map(async (taskId) => {
+        const subs = await ctx.db
+          .query("subtasks")
+          .withIndex("by_task", (q) => q.eq("taskId", taskId))
+          .collect();
+        const active = subs.filter((s) => s.deletedAt === undefined);
+        if (active.length === 0) return;
+        map[taskId] = {
+          done: active.filter((s) => s.done).length,
+          total: active.length,
+        };
+      }),
+    );
+    return map;
+  },
+});
+
+/**
+ * Conteos {done, total} de TODAS las sub-tareas activas, por taskId.
+ * La app usa `countsFor`; esta queda para clientes que aún no se actualizaron.
  */
 export const allCounts = query({
   args: sessionArg,

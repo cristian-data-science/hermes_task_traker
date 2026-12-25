@@ -51,7 +51,12 @@ import { KANBAN_COLUMNS, STATUS_META, type Status } from "../lib/constants";
 import { TaskCard } from "./TaskCard";
 import { Popover, PopoverItem, PopoverLabel, optionButton } from "./Popover";
 import { VIEW_ACTIONS_ID } from "./Toolbar";
-import { useSubtaskCounts } from "../hooks/useSubtaskCounts";
+import {
+  OlderTasksButton,
+  RECENT_DONE_DAYS,
+  useOlderTasks,
+} from "../hooks/useOlderTasks";
+import type { SubtaskCounts } from "../hooks/useSubtaskCounts";
 import { useHiddenColumns } from "../hooks/useHiddenColumns";
 import { useGroupByProject } from "../hooks/useGroupByProject";
 import {
@@ -75,6 +80,7 @@ interface KanbanViewProps {
   tasks: Doc<"tasks">[];
   /** Todas: el panel Hoy no depende de los filtros del tablero. */
   allTasks: Doc<"tasks">[];
+  counts: SubtaskCounts;
   onEditTask: (task: Doc<"tasks">) => void;
   onNewTask: (status: Status) => void;
 }
@@ -93,13 +99,13 @@ const collisionDetection: CollisionDetection = (args) => {
 export function KanbanView({
   tasks,
   allTasks,
+  counts,
   onEditTask,
   onNewTask,
 }: KanbanViewProps) {
   const changeStatus = useMutation(api.tasks.changeStatus);
   const reorderWithinStatus = useMutation(api.tasks.reorderWithinStatus);
   const addToHoy = useMutation(api.hoy.add);
-  const counts = useSubtaskCounts();
   const { token } = useAuth();
   // Día actual (medianoche local) para los drops sobre el panel Hoy. El
   // cliente decide el día; el backend solo compara números (patrón catch-up).
@@ -409,8 +415,13 @@ export function KanbanView({
 
     const newOrder = finalItems.indexOf(id);
     const statusChanged = task.status !== container;
-    const orderChanged = newOrder !== task.order;
-    if (!statusChanged && !orderChanged) return; // nada que guardar
+    // Contra la posición de partida, no contra `order`: ese valor solo sirve
+    // para comparar y puede ser negativo o fraccionario.
+    const orderChanged = newOrder !== latestServer.current[container].indexOf(id);
+    if (!statusChanged && !orderChanged) {
+      setOptimisticCols(null);
+      return; // nada que guardar
+    }
 
     // Commit al servidor (el estado optimista ya refleja el cambio)
     pending.current = true;
@@ -689,6 +700,10 @@ const Column = memo(function Column({
   const paged = status === "completado" && ids.length > limit;
   const visible = useMemo(() => (paged ? ids.slice(0, limit) : ids), [ids, paged, limit]);
 
+  const { state: older } = useOlderTasks();
+  const partial =
+    status === "completado" && (older === "available" || older === "loading");
+
   /** Cuántas tarjetas tiene cada grupo en esta columna (para el contador). */
   const groupSizes = useMemo(() => {
     const m = new Map<string, number>();
@@ -710,7 +725,10 @@ const Column = memo(function Column({
       <div className="flex h-9 shrink-0 items-center gap-2 px-2">
         <meta.Icon className="h-4 w-4 shrink-0" style={{ color: "var(--tone)" }} />
         <h2 className="text-sm font-semibold text-ink">{meta.label}</h2>
-        <span className="text-xs tabular-nums text-mute">{ids.length}</span>
+        <span className="text-xs tabular-nums text-mute">
+          {ids.length}
+          {partial && ` en ${RECENT_DONE_DAYS} días`}
+        </span>
         <button
           onClick={() => onNewTask(status)}
           className="ml-auto grid h-7 w-7 place-items-center rounded-el text-faint transition-colors hover:bg-panel2 hover:text-ink"
@@ -786,6 +804,12 @@ const Column = memo(function Column({
           >
             Ver más · quedan {ids.length - limit}
           </button>
+        )}
+        {partial && !paged && (
+          <OlderTasksButton
+            onRequest={() => setLimit((n) => n + DONE_PAGE * 2)}
+            className="shrink-0 rounded-el border-el border-dashed border-line py-2 text-xs font-medium text-mute transition-colors hover:bg-panel2 hover:text-ink"
+          />
         )}
         {ids.length === 0 && (
           <p

@@ -17,7 +17,12 @@ import {
 } from "../lib/constants";
 import { describeDue, describeSchedule } from "../lib/dates";
 import { cn, isSuperUrgent } from "../lib/utils";
-import { useSubtaskCounts } from "../hooks/useSubtaskCounts";
+import {
+  OlderTasksButton,
+  RECENT_DONE_DAYS,
+  useOlderTasks,
+} from "../hooks/useOlderTasks";
+import type { SubtaskCounts } from "../hooks/useSubtaskCounts";
 import { StatusBadge } from "./Badges";
 import { CompleteButton } from "./CompleteButton";
 import { DueLabel } from "./DueLabel";
@@ -67,6 +72,7 @@ interface ListViewProps {
   hiddenAreas: string[];
   /** Hay filtros activos: las áreas sin resultados sobran. */
   hideEmpty: boolean;
+  counts: SubtaskCounts;
   onEditTask: (task: Task) => void;
   onNewTask: (area: Area) => void;
 }
@@ -76,10 +82,10 @@ export function ListView({
   tasks,
   hiddenAreas,
   hideEmpty,
+  counts,
   onEditTask,
   onNewTask,
 }: ListViewProps) {
-  const counts = useSubtaskCounts();
   const [sort, setSort] = useState(loadSort);
   const [actionsSlot, setActionsSlot] = useState<HTMLElement | null>(null);
   useEffect(() => setActionsSlot(document.getElementById(VIEW_ACTIONS_ID)), []);
@@ -192,6 +198,8 @@ function AreaGroup({
   const [limit, setLimit] = useState(DONE_PAGE);
   const meta = AREA_META[area];
   const doneOpen = showDone || expandDone;
+  const { state: older } = useOlderTasks();
+  const partial = older === "available" || older === "loading";
 
   const row = (task: Task) => (
     <TaskRow key={task._id} task={task} count={counts[task._id]} onOpen={onEditTask} />
@@ -235,7 +243,7 @@ function AreaGroup({
           {active.length === 0 && !doneOpen && (
             <p className="px-4 py-3 text-sm text-faint">Nada pendiente en esta área</p>
           )}
-          {done.length > 0 && !expandDone && (
+          {(done.length > 0 || partial) && !expandDone && (
             <button
               onClick={() => setShowDone((v) => !v)}
               aria-expanded={doneOpen}
@@ -248,6 +256,7 @@ function AreaGroup({
                 )}
               />
               {done.length} {done.length === 1 ? "completada" : "completadas"}
+              {partial && ` en los últimos ${RECENT_DONE_DAYS} días`}
             </button>
           )}
           {doneOpen && done.slice(0, limit).map(row)}
@@ -258,6 +267,12 @@ function AreaGroup({
             >
               Ver más · quedan {done.length - limit}
             </button>
+          )}
+          {doneOpen && done.length <= limit && (
+            <OlderTasksButton
+              onRequest={() => setLimit((n) => n + DONE_PAGE * 2)}
+              className="w-full py-2 text-xs font-medium text-mute transition-colors hover:bg-panel2 hover:text-ink"
+            />
           )}
         </div>
       )}

@@ -10,6 +10,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { requireAuth } from "./authGuard";
 import { internal } from "./_generated/api";
 import { logEvent, logStatusChange } from "./events";
+import { orderAt, topOrder } from "./order";
 import {
   validateDelegation,
   isDelegatedExecutor,
@@ -108,7 +109,111 @@ function clampProgress(n: number | undefined): number | undefined {
  * =====================
  */
 
-/** Lista todas las tareas activas (no borradas), ordenadas por orden. */
+const OPEN_STATUSES = [
+  "urgente",
+  "pendiente",
+  "en-curso",
+  "standby",
+  "programado",
+] as const;
+
+/**
+ * Tareas que la app mantiene cargadas: las abiertas, las completadas desde
+ * `since` y las pineadas para el catch-up, aunque sean más antiguas. El resto
+ * de las completadas (la mayoría de la tabla) se pide con `completedBefore`.
+ */
+export const board = query({
+  args: { ...sessionArg, since: v.number() },
+  handler: async (ctx, { sessionToken, since }) => {
+    await requireAuth(ctx, sessionToken);
+    const [open, done, pinned, oldest, covered] = await Promise.all([
+      Promise.all(
+        OPEN_STATUSES.map((status) =>
+          ctx.db
+            .query("tasks")
+            .withIndex("by_active_status", (q) =>
+              q.eq("deletedAt", undefined).eq("status", status),
+            )
+            .collect(),
+        ),
+      ),
+      ctx.db
+        .query("tasks")
+        .withIndex("by_active_status", (q) =>
+          q
+            .eq("deletedAt", undefined)
+            .eq("status", "completado")
+            .gte("completedAt", since),
+        )
+        .collect(),
+      ctx.db
+        .query("tasks")
+        .withIndex("by_catchup_flag", (q) => q.eq("catchupFlag", true))
+        .collect(),
+      ctx.db
+        .query("tasks")
+        .withIndex("by_active_status", (q) =>
+          q
+            .eq("deletedAt", undefined)
+            .eq("status", "completado")
+            .lt("completedAt", since),
+        )
+        .first(),
+      ctx.db
+        .query("tasks")
+        .withIndex("by_last_catchup", (q) => q.eq("deletedAt", undefined))
+        .order("desc")
+        .first(),
+    ]);
+    const oldPinned = pinned.filter(
+      (t) =>
+        t.deletedAt === undefined &&
+        t.status === "completado" &&
+        (t.completedAt ?? 0) < since,
+    );
+    return {
+      tasks: [...open.flat(), ...done, ...oldPinned],
+      /** Quedan completadas anteriores a `since` sin incluir. */
+      hasOlder: oldest !== null,
+      /** Último catch-up terminado, aunque sus tareas no estén incluidas. */
+      lastCatchupAt: covered?.lastCatchupAt ?? null,
+    };
+  },
+});
+
+/** Completadas antes de `before`, incluidas las que no guardaron la fecha. */
+export const completedBefore = query({
+  args: { ...sessionArg, before: v.number() },
+  handler: async (ctx, { sessionToken, before }): Promise<Doc<"tasks">[]> => {
+    await requireAuth(ctx, sessionToken);
+    return await ctx.db
+      .query("tasks")
+      .withIndex("by_active_status", (q) =>
+        q
+          .eq("deletedAt", undefined)
+          .eq("status", "completado")
+          .lt("completedAt", before),
+      )
+      .collect();
+  },
+});
+
+/** Tareas puntuales por id. Las borradas no vienen. */
+export const getMany = query({
+  args: { ...sessionArg, ids: v.array(v.id("tasks")) },
+  handler: async (ctx, { sessionToken, ids }): Promise<Doc<"tasks">[]> => {
+    await requireAuth(ctx, sessionToken);
+    const rows = await Promise.all(ids.map((id) => ctx.db.get(id)));
+    return rows.filter(
+      (t): t is Doc<"tasks"> => t !== null && t.deletedAt === undefined,
+    );
+  },
+});
+
+/**
+ * Lista todas las tareas activas (no borradas), ordenadas por orden.
+ * La app usa `board`; esta queda para clientes que aún no se actualizaron.
+ */
 export const list = query({
   args: sessionArg,
   handler: async (ctx, { sessionToken }): Promise<Doc<"tasks">[]> => {
@@ -164,10 +269,8 @@ export const get = query({
  */
 
 /**
- * Mueve una tarea al INICIO (order 0) de `newStatus`.
- * - Compacta la columna origen (reindexa 0..n sin huecos).
- * - Desplaza las tareas de la columna destino +1 y deja la movida en order 0.
- * - `extraPatch` permite ajustar campos adicionales (ej. completedAt).
+ * Mueve una tarea al INICIO de `newStatus`. Solo escribe esa tarea.
+ * `extraPatch` permite ajustar campos adicionales (ej. completedAt).
  *
  * Se usa para "poner arriba" cuando una tarea cambia de estado por medios
  * que NO son drag (modal, toggleComplete): lo reciente queda visible arriba.
@@ -182,38 +285,9 @@ async function moveToTopOfStatus(
 ) {
   if (oldStatus === newStatus) return;
 
-  // 1) Compactar columna origen: quitar la tarea y reindexar 0..n.
-  const sourceCol = await ctx.db
-    .query("tasks")
-    .withIndex("by_status", (q) => q.eq("status", oldStatus))
-    .collect();
-  const sourceSorted = sourceCol
-    .filter((t) => t._id !== id && t.deletedAt === undefined)
-    .sort((a, b) => a.order - b.order);
-  await Promise.all(
-    sourceSorted.map((t, i) =>
-      ctx.db.patch(t._id, { order: i, updatedAt: now }),
-    ),
-  );
-
-  // 2) Insertar al INICIO (order 0) de la columna destino, empujando las
-  //    existentes hacia abajo (+1) para evitar colisiones de order.
-  const destCol = await ctx.db
-    .query("tasks")
-    .withIndex("by_status", (q) => q.eq("status", newStatus))
-    .collect();
-  const destSorted = destCol
-    .filter((t) => t._id !== id && t.deletedAt === undefined)
-    .sort((a, b) => a.order - b.order);
-  await Promise.all(
-    destSorted.map((t, i) =>
-      ctx.db.patch(t._id, { order: i + 1, updatedAt: now }),
-    ),
-  );
-
   await ctx.db.patch(id, {
     status: newStatus,
-    order: 0,
+    order: await topOrder(ctx, newStatus),
     updatedAt: now,
     ...extraPatch,
   });
@@ -312,7 +386,7 @@ const taskFields = {
   ),
 };
 
-/** Crea una nueva tarea. `order` se asigna al INICIO (order 0) de su estado. */
+/** Crea una nueva tarea. Queda al INICIO de su estado. */
 export const create = mutation({
   args: { ...taskFields, clickupLocal: v.optional(v.boolean()) },
   handler: async (ctx, args) => {
@@ -326,21 +400,6 @@ export const create = mutation({
     }
     const now = Date.now();
     const sanitized = sanitizeTaskText(args);
-    // Desplazar las tareas existentes del estado +1 para dejar order 0 libre
-    // arriba (lo nuevo se ve primero).
-    const existing = await ctx.db
-      .query("tasks")
-      .withIndex("by_status", (q) => q.eq("status", args.status))
-      .collect();
-    const sorted = existing
-      .filter((t) => t.deletedAt === undefined)
-      .sort((a, b) => a.order - b.order);
-    await Promise.all(
-      sorted.map((t, i) =>
-        ctx.db.patch(t._id, { order: i + 1, updatedAt: now }),
-      ),
-    );
-
     // Ruta de trabajo: solo absoluta de este PC (misma regla que update).
     if (args.workspacePath && !/^([a-zA-Z]:\\|\\\\)/.test(args.workspacePath.trim())) {
       throw new Error(
@@ -384,7 +443,7 @@ export const create = mutation({
         ? args.contextPaths
         : undefined,
       agentState: isDelegatedExecutor(args.executor) ? "encolada" : undefined,
-      order: 0,
+      order: await topOrder(ctx, args.status),
       completedAt: args.status === "completado" ? now : undefined,
       createdAt: now,
       updatedAt: now,
@@ -645,7 +704,7 @@ export const update = mutation({
     }
 
     // Si cambia el estado (desde el modal, NO via drag), mover la tarea
-    // ARRIBA (order 0) de la nueva columna + aplicar el resto de campos.
+    // ARRIBA de la nueva columna + aplicar el resto de campos.
     if (newStatus && newStatus !== task.status) {
       const extra: Record<string, unknown> = { ...restPatch };
       if (newStatus === "completado" && !task.completedAt) {
@@ -861,7 +920,7 @@ export async function softDeleteTask(
 }
 
 /**
- * Cambia el estado de una tarea y reordena las columnas afectadas.
+ * Cambia el estado de una tarea y la ubica en la posición donde se soltó.
  * Se usa al arrastrar tarjetas en el Kanban.
  *
  * @param id        id de la tarea movida
@@ -883,59 +942,21 @@ export const changeStatus = mutation({
     const now = Date.now();
     const oldStatus = task.status;
 
-    // 1) Reordenar columna origen: quitar la tarea y compactar
-    if (oldStatus !== newStatus) {
-      const sourceCol = await ctx.db
-        .query("tasks")
-        .withIndex("by_status", (q) => q.eq("status", oldStatus))
-        .collect();
-      const sorted = sourceCol
-        .filter((t) => t._id !== id && t.deletedAt === undefined)
-        .sort((a, b) => a.order - b.order);
-      await Promise.all(
-        sorted.map((t, i) => ctx.db.patch(t._id, { order: i, updatedAt: now })),
-      );
-    }
-
-    // 2) Reordenar columna destino: hacer espacio en newOrder
-    const destCol = await ctx.db
-      .query("tasks")
-      .withIndex("by_status", (q) => q.eq("status", newStatus))
-      .collect();
-    const destSorted = destCol
-      .filter((t) => t._id !== id && t.deletedAt === undefined)
-      .sort((a, b) => a.order - b.order);
-
-    // Insertar en newOrder y reindexar
-    destSorted.splice(newOrder, 0, null as unknown as Doc<"tasks">);
-    const updates: Promise<unknown>[] = [];
-    destSorted.forEach((t, i) => {
-      if (t === null) {
-        // placeholder para la tarea movida
-        updates.push(
-          ctx.db.patch(id, {
-            status: newStatus,
-            order: i,
-            updatedAt: now,
-            // La fecha de completado NO se pisa si ya existe: es el dato de
-            // "cuándo se terminó esto", no "cuándo la toqué por última vez".
-            // Antes se reescribía con `now` en cada movimiento hacia la
-            // columna, y el "completado hace..." saltaba a hoy.
-            completedAt:
-              newStatus === "completado" ? (task.completedAt ?? now) : undefined,
-            // Completar es completar, venga de donde venga: arrastrar a la
-            // columna dejaba el progreso como estaba y quedaban tareas
-            // completadas mostrando 40%. Solo `toggleComplete` lo forzaba.
-            ...(newStatus === "completado" ? { progress: 100 } : {}),
-          }),
-        );
-      } else {
-        updates.push(
-          ctx.db.patch(t._id, { order: i, updatedAt: now }),
-        );
-      }
+    await ctx.db.patch(id, {
+      status: newStatus,
+      // Completado se muestra por fecha, no por posición: basta con que entre.
+      order:
+        newStatus === "completado"
+          ? await topOrder(ctx, newStatus)
+          : await orderAt(ctx, id, newStatus, newOrder),
+      updatedAt: now,
+      // La fecha de completado NO se pisa si ya existe: es el dato de
+      // "cuándo se terminó esto", no "cuándo la toqué por última vez".
+      completedAt:
+        newStatus === "completado" ? (task.completedAt ?? now) : undefined,
+      // Completar es completar, venga de donde venga.
+      ...(newStatus === "completado" ? { progress: 100 } : {}),
     });
-    await Promise.all(updates);
 
     // ===== Bitácora: arrastrar una tarjeta también es trabajo =====
     await logStatusChange(ctx, {
@@ -985,32 +1006,17 @@ export const reorderWithinStatus = mutation({
     const task = await ctx.db.get(id);
     if (!task || task.deletedAt !== undefined)
       throw new Error("Tarea no encontrada");
-    const status = task.status;
-    const now = Date.now();
-
-    const col = await ctx.db
-      .query("tasks")
-      .withIndex("by_status", (q) => q.eq("status", status))
-      .collect();
-    const sorted = col
-      .filter((t) => t._id !== id && t.deletedAt === undefined)
-      .sort((a, b) => a.order - b.order);
-
-    sorted.splice(newOrder, 0, null as unknown as Doc<"tasks">);
-    await Promise.all(
-      sorted.map((t, i) =>
-        t === null
-          ? ctx.db.patch(id, { order: i, updatedAt: now })
-          : ctx.db.patch(t._id, { order: i, updatedAt: now }),
-      ),
-    );
+    // Completado se muestra por fecha: ahí la posición no cambia nada.
+    if (task.status === "completado") return id;
+    // Sin `updatedAt`: acomodar una tarjeta no es editar la tarea.
+    await ctx.db.patch(id, { order: await orderAt(ctx, id, task.status, newOrder) });
     return id;
   },
 });
 
 /**
  * Marca/desmarca una tarea como completada rápidamente.
- * Usa moveToTopOfStatus para que quede ARRIBA (order 0) de la columna destino.
+ * Usa moveToTopOfStatus para que quede ARRIBA de la columna destino.
  */
 export const toggleComplete = mutation({
   args: { ...sessionArg, id: v.id("tasks") },
