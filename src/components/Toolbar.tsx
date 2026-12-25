@@ -17,6 +17,7 @@ import {
   Menu,
   type LucideProps,
 } from "lucide-react";
+import { RECENT_DONE_DAYS } from "../hooks/useOlderTasks";
 import { usePwaInstall } from "../hooks/usePwaInstall";
 import { VIEW_MODES, type ViewMode } from "../hooks/useView";
 import {
@@ -65,10 +66,9 @@ interface ToolbarProps {
   theme: ThemeId;
   onThemeChange: (t: ThemeId) => void;
   onLogout: () => void;
+  /** Completadas en los últimos `RECENT_DONE_DAYS` días. */
   doneCount: number;
   pendingCount: number;
-  /** Días que cubre `doneCount`, si quedan completadas anteriores sin cargar. */
-  partialDays?: number;
   /** Áreas ocultas (no se muestran sus chips de filtro). */
   hiddenAreas: string[];
   onOpenSettings: () => void;
@@ -125,8 +125,8 @@ export function Toolbar(props: ToolbarProps) {
                 </h1>
                 <p className="text-[11px] leading-tight text-mute">
                   {props.pendingCount} activas ·{" "}
-                  {props.doneCount} {props.doneCount === 1 ? "hecha" : "hechas"}
-                  {props.partialDays !== undefined && ` en ${props.partialDays} d`}
+                  {props.doneCount} {props.doneCount === 1 ? "hecha" : "hechas"} en{" "}
+                  {RECENT_DONE_DAYS} d
                 </p>
               </div>
             </div>

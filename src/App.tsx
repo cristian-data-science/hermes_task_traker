@@ -17,7 +17,6 @@ import { useShortcuts } from "./hooks/useShortcuts";
 import {
   OlderTasksButton,
   OlderTasksProvider,
-  RECENT_DONE_DAYS,
   recentSince,
   useOlderNeeds,
   useOlderTasks,
@@ -240,12 +239,17 @@ function Dashboard({
       ).length,
     [tasks, hiddenAreas],
   );
+  // Con corte propio: el tablero también trae pineadas antiguas y, al buscar, el
+  // historial completo.
   const doneCount = useMemo(
     () =>
       tasks.filter(
-        (t) => t.status === "completado" && !hiddenAreas.includes(t.area),
+        (t) =>
+          t.status === "completado" &&
+          (t.completedAt ?? 0) >= since &&
+          !hiddenAreas.includes(t.area),
       ).length,
-    [tasks, hiddenAreas],
+    [tasks, since, hiddenAreas],
   );
 
   // Estables: las tarjetas memorizadas dependen de que no cambien.
@@ -338,11 +342,6 @@ function Dashboard({
         onLogout={onLogout}
         doneCount={doneCount}
         pendingCount={pendingCount}
-        partialDays={
-          olderState === "available" || olderState === "loading"
-            ? RECENT_DONE_DAYS
-            : undefined
-        }
         hiddenAreas={hiddenAreas}
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenAssignedInbox={() => setAssignedInboxOpen(true)}
