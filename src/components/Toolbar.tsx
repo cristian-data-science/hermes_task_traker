@@ -65,9 +65,9 @@ interface ToolbarProps {
   theme: ThemeId;
   onThemeChange: (t: ThemeId) => void;
   onLogout: () => void;
-  totalCount: number;
+  doneCount: number;
   pendingCount: number;
-  /** Días de completadas incluidos en el total, si quedan anteriores sin cargar. */
+  /** Días que cubre `doneCount`, si quedan completadas anteriores sin cargar. */
   partialDays?: number;
   /** Áreas ocultas (no se muestran sus chips de filtro). */
   hiddenAreas: string[];
@@ -125,9 +125,8 @@ export function Toolbar(props: ToolbarProps) {
                 </h1>
                 <p className="text-[11px] leading-tight text-mute">
                   {props.pendingCount} activas ·{" "}
-                  {props.partialDays === undefined
-                    ? `${props.totalCount} total`
-                    : `${props.totalCount} en ${props.partialDays} días`}
+                  {props.doneCount} {props.doneCount === 1 ? "hecha" : "hechas"}
+                  {props.partialDays !== undefined && ` en ${props.partialDays} d`}
                 </p>
               </div>
             </div>

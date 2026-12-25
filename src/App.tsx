@@ -240,6 +240,13 @@ function Dashboard({
       ).length,
     [tasks, hiddenAreas],
   );
+  const doneCount = useMemo(
+    () =>
+      tasks.filter(
+        (t) => t.status === "completado" && !hiddenAreas.includes(t.area),
+      ).length,
+    [tasks, hiddenAreas],
+  );
 
   // Estables: las tarjetas memorizadas dependen de que no cambien.
   const openNew = useCallback((status?: Status, area?: Area) => {
@@ -329,7 +336,7 @@ function Dashboard({
         theme={theme}
         onThemeChange={onThemeChange}
         onLogout={onLogout}
-        totalCount={filteredTasks.length}
+        doneCount={doneCount}
         pendingCount={pendingCount}
         partialDays={
           olderState === "available" || olderState === "loading"
