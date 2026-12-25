@@ -13,7 +13,13 @@
  * tasks y events se filtran por área (events guarda snapshot de área al
  * momento del evento). Los imprevistos y dayItems NO se filtran: los
  * imprevistos no tienen área (son globales por naturaleza) y el plan-vs-real
- * del día mezcla áreas a propósito.
+ * del día mezcla áreas a propósito. Las corridas del agente sí siguen a su
+ * tarea: horas y éxito hablan de la misma área que "cerradas por el agente".
+ *
+ * ===== PERÍODO ANTERIOR =====
+ * Para comparar, el cliente pide el rango DOBLE (`from` = inicio del período
+ * anterior) y lo parte él. Así una sola lectura sirve para ambos períodos y
+ * los argumentos no cambian.
  *
  * ===== VOLUMEN =====
  * Uso unipersonal: del orden de miles de filas como peor caso en "todo el
@@ -23,6 +29,7 @@
 
 import { query, type QueryCtx } from "./_generated/server";
 import { v } from "convex/values";
+import type { Doc } from "./_generated/dataModel";
 import { requireAuth } from "./authGuard";
 import { SETTINGS_KEY_HIDDEN_AREAS } from "./clickupConfig";
 
@@ -36,6 +43,20 @@ const FLOW_KINDS = new Set([
   "reopened",
   "deleted",
 ]);
+
+/** Estados de una corrida: recorrerlos permite leer por rango con `by_state`. */
+const RUN_STATES = [
+  "planificando",
+  "plan-para-aprobar",
+  "despachada",
+  "trabajando",
+  "iterando",
+  "pregunta",
+  "para-revision",
+  "hecho",
+  "error",
+  "cancelada",
+] as const satisfies readonly Doc<"agentRuns">["state"][];
 
 /**
  * Lee las áreas ocultas (`ui.hiddenAreas`, el mismo setting que oculta
@@ -82,6 +103,7 @@ export const dataset = query({
     // Las áreas OCULTAS se excluyen siempre: ocultar un área tiene que
     // ocultarla de Insights también (pedido explícito de Cris).
     const allTasks = await ctx.db.query("tasks").collect();
+    const allById = new Map(allTasks.map((t) => [t._id, t]));
     const tasks = allTasks
       .filter((t) => !hidden.has(t.area))
       .filter((t) => area === "all" || t.area === area)
@@ -106,6 +128,7 @@ export const dataset = query({
         dueDate: t.dueDate ?? null,
         requestedBy: t.requestedBy ?? null,
         clickupId: t.clickupId ?? null,
+        clickupDetached: t.clickupDetached === true,
         clickupProject: t.clickupPath?.listName ?? null,
       }));
 
@@ -141,6 +164,11 @@ export const dataset = query({
         resolvedAt: r.resolvedAt ?? null,
         promotedAt: r.promotedAt ?? null,
         promotedTaskId: r.promotedTaskId ?? null,
+        // Se resuelve aquí porque `tasks` viene filtrado por área: sin esto, un
+        // imprevisto promovido a otra área figuraba como no resuelto.
+        promotedDoneAt: r.promotedTaskId
+          ? (allById.get(r.promotedTaskId)?.completedAt ?? null)
+          : null,
       }));
 
     const dayItems = (
@@ -151,9 +179,27 @@ export const dataset = query({
     ).map((r) => ({ taskId: r.taskId, day: r.day }));
 
     // ---- Corridas del agente (duración/éxito; el taskId ata a la tarea) --
-    const runsRows = await ctx.db.query("agentRuns").collect();
+    // Por índice: cada corrida pesa (bitácora, plan, resumen) y antes se leían
+    // todas las de la historia para quedarse con las del rango.
+    const runsRows = (
+      await Promise.all(
+        RUN_STATES.map((state) =>
+          ctx.db
+            .query("agentRuns")
+            .withIndex("by_state", (q) =>
+              q.eq("state", state).gte("startedAt", from).lt("startedAt", to),
+            )
+            .collect(),
+        ),
+      )
+    ).flat();
     const agentRuns = runsRows
-      .filter((r) => r.startedAt >= from && r.startedAt < to)
+      .filter((r) => {
+        const t = allById.get(r.taskId);
+        if (!t) return area === "all";
+        return !hidden.has(t.area) && (area === "all" || t.area === area);
+      })
+      .sort((a, b) => a.startedAt - b.startedAt)
       .map((r) => ({
         taskId: r.taskId,
         model: r.model ?? null,
